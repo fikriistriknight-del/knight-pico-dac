@@ -1,0 +1,28 @@
+name: Build Knight Pico DAC UF2
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install PlatformIO & Compile UF2
+        run: |
+          pip install -U platformio
+          pio run
+
+      - name: Upload Firmware UF2 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: knight-pico-dac-uf2
+          path: .pio/build/pico/firmware.uf2
