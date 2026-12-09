@@ -224,7 +224,7 @@ static uint8_t const desc_hid_consumer[] = {
 extern Adafruit_USBD_UAC1 g_usbAudio;
 extern Adafruit_USBD_HID  g_usbHid;
 
-static uint8_t s_usbCfgBuf[256];
+static uint8_t s_usbCfgBuf[512];
 
 inline void initUsbComposite() {
   TinyUSBDevice.setConfigurationBuffer(s_usbCfgBuf, sizeof(s_usbCfgBuf));
