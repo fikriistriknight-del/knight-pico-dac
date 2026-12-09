@@ -88,29 +88,29 @@ public:
 
     const uint8_t desc[UAC1_TOTAL_DESC_LEN] = {
       // --- 0. Interface Association Descriptor (IAD) (8 bytes) ---
-      8, TUSB_DESC_INTERFACE_ASSOCIATION, itf_ac, 2, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_CONTROL, 0x00, 0x00,
+      8, TUSB_DESC_INTERFACE_ASSOCIATION, itf_ac, 2, 0x01, 0x01, 0x00, 0x00,
 
       // --- 1. Standard AC Interface Descriptor (9 bytes) ---
-      9, TUSB_DESC_INTERFACE, itf_ac, 0, 0, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_CONTROL, AUDIO_INT_PROTOCOL_CODE_UNDEF, str_idx,
+      9, TUSB_DESC_INTERFACE, itf_ac, 0, 0, 0x01, 0x01, 0x00, str_idx,
 
       // --- 2. Class-Specific AC Interface Header (9 bytes) ---
-      9, TUSB_DESC_CS_INTERFACE, AUDIO_CS_AC_INTERFACE_HEADER,
+      9, TUSB_DESC_CS_INTERFACE, 0x01,
       0x00, 0x01,
       U16_TO_U8S_LE(40),
       1,
       itf_as,
 
       // --- 3. Input Terminal Descriptor (ID=1, USB Streaming) (12 bytes) ---
-      12, TUSB_DESC_CS_INTERFACE, AUDIO_CS_AC_INTERFACE_INPUT_TERMINAL,
+      12, TUSB_DESC_CS_INTERFACE, 0x02,
       0x01,
-      U16_TO_U8S_LE(AUDIO_TERM_TYPE_USB_STREAMING),
+      U16_TO_U8S_LE(0x0101),
       0x00,
       2,
       U16_TO_U8S_LE(0x0003),
       0x00, 0x00,
 
       // --- 4. Feature Unit Descriptor (ID=2, Source=1, Mute+Vol) (10 bytes) ---
-      10, TUSB_DESC_CS_INTERFACE, AUDIO_CS_AC_INTERFACE_FEATURE_UNIT,
+      10, TUSB_DESC_CS_INTERFACE, 0x06,
       0x02,
       0x01,
       1,
@@ -120,21 +120,21 @@ public:
       0x00,
 
       // --- 5. Output Terminal Descriptor (ID=3, Headphones, Source=2) (9 bytes) ---
-      9, TUSB_DESC_CS_INTERFACE, AUDIO_CS_AC_INTERFACE_OUTPUT_TERMINAL,
+      9, TUSB_DESC_CS_INTERFACE, 0x03,
       0x03,
-      U16_TO_U8S_LE(AUDIO_TERM_TYPE_OUT_HEADPHONES),
+      U16_TO_U8S_LE(0x0302),
       0x00,
       0x02,
       0x00,
 
       // --- 6. Standard AS Interface Alt 0 (Zero Bandwidth) (9 bytes) ---
-      9, TUSB_DESC_INTERFACE, itf_as, 0, 0, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_STREAMING, AUDIO_INT_PROTOCOL_CODE_UNDEF, 0,
+      9, TUSB_DESC_INTERFACE, itf_as, 0, 0, 0x01, 0x02, 0x00, 0,
 
       // --- 7. Standard AS Interface Alt 1 (Active 24-bit Stereo) (9 bytes) ---
-      9, TUSB_DESC_INTERFACE, itf_as, 1, 1, TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_STREAMING, AUDIO_INT_PROTOCOL_CODE_UNDEF, 0,
+      9, TUSB_DESC_INTERFACE, itf_as, 1, 1, 0x01, 0x02, 0x00, 0,
 
       // --- 8. Class-Specific AS General Interface Descriptor (7 bytes) ---
-      7, TUSB_DESC_CS_INTERFACE, AUDIO_CS_AS_INTERFACE_AS_GENERAL,
+      7, TUSB_DESC_CS_INTERFACE, 0x01,
       0x01,
       1,
       U16_TO_U8S_LE(0x0001),
