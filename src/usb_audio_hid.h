@@ -140,7 +140,7 @@ public:
       U16_TO_U8S_LE(0x0001),
 
       // --- 9. Format Type I Descriptor: 24-bit, 3 Rate (44.1k, 48k, 96k) (17 bytes) ---
-      17, TUSB_DESC_CS_INTERFACE, AUDIO_CS_AS_INTERFACE_FORMAT_TYPE,
+      17, TUSB_DESC_CS_INTERFACE, 0x02,
       0x01,
       2,
       3,
@@ -152,13 +152,13 @@ public:
 
       // --- 10. Standard AS Isochronous Audio Data Endpoint (9 bytes) ---
       9, TUSB_DESC_ENDPOINT, ep_out,
-      (uint8_t)(TUSB_XFER_ISOCHRONOUS | TUSB_ISO_EP_ATT_ADAPTIVE),
+      (uint8_t)TUSB_XFER_ISOCHRONOUS | (uint8_t)TUSB_ISO_EP_ATT_ADAPTIVE,
       U16_TO_U8S_LE(maxPkt),
       1,
       0, 0,
 
       // --- 11. Class-Specific AS Isochronous Audio Data Endpoint (7 bytes) ---
-      7, TUSB_DESC_CS_ENDPOINT, AUDIO_CS_EP_SUBTYPE_GENERAL,
+      7, TUSB_DESC_CS_ENDPOINT, 0x01,
       0x01,
       0x00,
       0x00, 0x00
@@ -252,7 +252,7 @@ bool tud_audio_set_itf_close_EP_cb(uint8_t rhport, tusb_control_request_t const*
 bool tud_audio_set_req_ep_cb(uint8_t rhport, tusb_control_request_t const* p_request, uint8_t* pBuff) {
   (void)rhport;
   uint8_t ctrlSel = tu_u16_high(p_request->wValue);
-  if (ctrlSel == AUDIO_EP_CTRL_SAMPLING_FREQ && p_request->wLength >= 3) {
+  if (ctrlSel == 0x01 && p_request->wLength >= 3) {
     uint32_t sr = (uint32_t)pBuff[0] | ((uint32_t)pBuff[1] << 8) | ((uint32_t)pBuff[2] << 16);
     if (sr == 44100 || sr == 48000 || sr == 96000) {
       g_shared.sampleRateHz.store(sr, std::memory_order_release);
@@ -265,7 +265,7 @@ bool tud_audio_set_req_ep_cb(uint8_t rhport, tusb_control_request_t const* p_req
 
 bool tud_audio_get_req_ep_cb(uint8_t rhport, tusb_control_request_t const* p_request) {
   uint8_t ctrlSel = tu_u16_high(p_request->wValue);
-  if (ctrlSel == AUDIO_EP_CTRL_SAMPLING_FREQ) {
+  if (ctrlSel == 0x01) {
     uint32_t sr = g_shared.sampleRateHz.load(std::memory_order_acquire);
     uint8_t resp[3] = {
       (uint8_t)(sr & 0xFF),
@@ -283,11 +283,11 @@ bool tud_audio_set_req_entity_cb(uint8_t rhport, tusb_control_request_t const* p
   uint8_t entityID = tu_u16_high(p_request->wIndex);
   if (entityID != 2) return false;
 
-  if (ctrlSel == AUDIO_FU_CTRL_MUTE && p_request->wLength >= 1) {
+  if (ctrlSel == 0x01 && p_request->wLength >= 1) {
     g_shared.hostMuted.store(pBuff[0] != 0, std::memory_order_release);
     return true;
   }
-  if (ctrlSel == AUDIO_FU_CTRL_VOLUME && p_request->wLength >= 2) {
+  if (ctrlSel == 0x02 && p_request->wLength >= 2) {
     int16_t volRaw = (int16_t)(pBuff[0] | (pBuff[1] << 8));
     int32_t vol01dB = ((int32_t)volRaw * 10) / 256;
     g_shared.hostVol01dB.store(vol01dB, std::memory_order_release);
@@ -301,21 +301,21 @@ bool tud_audio_get_req_entity_cb(uint8_t rhport, tusb_control_request_t const* p
   uint8_t entityID = tu_u16_high(p_request->wIndex);
   if (entityID != 2) return false;
 
-  if (ctrlSel == AUDIO_FU_CTRL_MUTE) {
+  if (ctrlSel == 0x01) {
     uint8_t m = g_shared.hostMuted.load(std::memory_order_acquire) ? 1 : 0;
     return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &m, 1);
   }
-  if (ctrlSel == AUDIO_FU_CTRL_VOLUME) {
-    if (p_request->bRequest == AUDIO_CS_REQ_CUR) {
+  if (ctrlSel == 0x02) {
+    if (p_request->bRequest == 0x81) {
       int16_t v = (int16_t)((g_shared.hostVol01dB.load(std::memory_order_acquire) * 256) / 10);
       return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &v, 2);
-    } else if (p_request->bRequest == AUDIO_CS_REQ_MIN) {
+    } else if (p_request->bRequest == 0x82) {
       int16_t minV = -24576;
       return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &minV, 2);
-    } else if (p_request->bRequest == AUDIO_CS_REQ_MAX) {
+    } else if (p_request->bRequest == 0x83) {
       int16_t maxV = 0;
       return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &maxV, 2);
-    } else if (p_request->bRequest == AUDIO_CS_REQ_RES) {
+    } else if (p_request->bRequest == 0x84) {
       int16_t resV = 256;
       return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &resV, 2);
     }
