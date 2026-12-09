@@ -102,14 +102,14 @@ public:
 
       // --- 2. Class-Specific AC Interface Header UAC 2.0 (9 bytes) ---
       // wTotalLength CS AC = 9 + 8 + 17 + 18 + 12 = 64 bytes
-      9, TUSB_DESC_CS_INTERFACE, AUDIO_CS_AC_INTERFACE_HEADER,
+      9, TUSB_DESC_CS_INTERFACE, AUDIO20_CS_AC_INTERFACE_HEADER,
       U16_TO_U8S_LE(0x0200),
       0x04, // Category: Headset / DAC
       U16_TO_U8S_LE(64),
       0x00,
 
       // --- 3. Clock Source Descriptor (ID = 0x04) (8 bytes) ---
-      8, TUSB_DESC_CS_INTERFACE, AUDIO_CS_AC_INTERFACE_CLOCK_SOURCE,
+      8, TUSB_DESC_CS_INTERFACE, AUDIO20_CS_AC_INTERFACE_CLOCK_SOURCE,
       0x04, // bClockID
       0x01, // bmAttributes: Internal clock
       0x07, // bmControls: Sampling Freq R/W (0x03) + Clock Validity R (0x04)
@@ -117,7 +117,7 @@ public:
       0x00, // iClockSource
 
       // --- 4. Input Terminal Descriptor (ID = 0x01, USB Streaming, Clock = 0x04) (17 bytes) ---
-      17, TUSB_DESC_CS_INTERFACE, AUDIO_CS_AC_INTERFACE_INPUT_TERMINAL,
+      17, TUSB_DESC_CS_INTERFACE, AUDIO20_CS_AC_INTERFACE_INPUT_TERMINAL,
       0x01, // bTerminalID
       U16_TO_U8S_LE(AUDIO_TERM_TYPE_USB_STREAMING),
       0x00, // bAssocTerminal
@@ -129,7 +129,7 @@ public:
       0x00, // iTerminal
 
       // --- 5. Feature Unit Descriptor (ID = 0x02, Source = 0x01) (18 bytes) ---
-      18, TUSB_DESC_CS_INTERFACE, AUDIO_CS_AC_INTERFACE_FEATURE_UNIT,
+      18, TUSB_DESC_CS_INTERFACE, AUDIO20_CS_AC_INTERFACE_FEATURE_UNIT,
       0x02, // bUnitID
       0x01, // bSourceID
       U32_TO_U8S_LE(0x0000000F), // Master: Mute R/W (0x03) + Volume R/W (0x0C)
@@ -138,7 +138,7 @@ public:
       0x00, // iFeature
 
       // --- 6. Output Terminal Descriptor (ID = 0x03, Headphones, Source = 0x02, Clock = 0x04) (12 bytes) ---
-      12, TUSB_DESC_CS_INTERFACE, AUDIO_CS_AC_INTERFACE_OUTPUT_TERMINAL,
+      12, TUSB_DESC_CS_INTERFACE, AUDIO20_CS_AC_INTERFACE_OUTPUT_TERMINAL,
       0x03, // bTerminalID
       U16_TO_U8S_LE(AUDIO_TERM_TYPE_OUT_HEADPHONES),
       0x00, // bAssocTerminal
@@ -158,7 +158,7 @@ public:
       TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_STREAMING, AUDIO_INT_PROTOCOL_CODE_V2, 0,
 
       // CS AS General (16 bytes)
-      16, TUSB_DESC_CS_INTERFACE, AUDIO_CS_AS_INTERFACE_AS_GENERAL,
+      16, TUSB_DESC_CS_INTERFACE, AUDIO20_CS_AS_INTERFACE_AS_GENERAL,
       0x01, // bTerminalLink
       0x00, // bmControls
       0x01, // bFormatType: FORMAT_TYPE_I
@@ -168,17 +168,17 @@ public:
       0x00, // iChannelNames
 
       // Format Type I: 2 bytes/slot, 16-bit (6 bytes)
-      6, TUSB_DESC_CS_INTERFACE, AUDIO_CS_AS_INTERFACE_FORMAT_TYPE,
+      6, TUSB_DESC_CS_INTERFACE, AUDIO20_CS_AS_INTERFACE_FORMAT_TYPE,
       0x01, 2, 16,
 
       // Standard Isochronous OUT Endpoint UAC 2.0 (7 bytes)
       7, TUSB_DESC_ENDPOINT, ep_out,
-      (uint8_t)(TUSB_XFER_ISOCHRONOUS | TUSB_ISO_EP_ATT_ADAPTIVE | TUSB_ISO_EP_ATT_DATA),
+      (uint8_t)((uint8_t)TUSB_XFER_ISOCHRONOUS | (uint8_t)TUSB_ISO_EP_ATT_ADAPTIVE | (uint8_t)TUSB_ISO_EP_ATT_DATA),
       U16_TO_U8S_LE(maxPkt),
       1,
 
       // CS Isochronous Audio Data Endpoint UAC 2.0 (8 bytes)
-      8, TUSB_DESC_CS_ENDPOINT, AUDIO_CS_EP_SUBTYPE_GENERAL,
+      8, TUSB_DESC_CS_ENDPOINT, AUDIO20_CS_EP_SUBTYPE_GENERAL,
       0x00, 0x00, 0x00, U16_TO_U8S_LE(0x0000),
 
       // ======================================================================
@@ -188,7 +188,7 @@ public:
       TUSB_CLASS_AUDIO, AUDIO_SUBCLASS_STREAMING, AUDIO_INT_PROTOCOL_CODE_V2, 0,
 
       // CS AS General (16 bytes)
-      16, TUSB_DESC_CS_INTERFACE, AUDIO_CS_AS_INTERFACE_AS_GENERAL,
+      16, TUSB_DESC_CS_INTERFACE, AUDIO20_CS_AS_INTERFACE_AS_GENERAL,
       0x01, // bTerminalLink
       0x00, // bmControls
       0x01, // bFormatType: FORMAT_TYPE_I
@@ -198,17 +198,17 @@ public:
       0x00, // iChannelNames
 
       // Format Type I: 3 bytes/slot, 24-bit (6 bytes)
-      6, TUSB_DESC_CS_INTERFACE, AUDIO_CS_AS_INTERFACE_FORMAT_TYPE,
+      6, TUSB_DESC_CS_INTERFACE, AUDIO20_CS_AS_INTERFACE_FORMAT_TYPE,
       0x01, 3, 24,
 
       // Standard Isochronous OUT Endpoint UAC 2.0 (7 bytes)
       7, TUSB_DESC_ENDPOINT, ep_out,
-      (uint8_t)(TUSB_XFER_ISOCHRONOUS | TUSB_ISO_EP_ATT_ADAPTIVE | TUSB_ISO_EP_ATT_DATA),
+      (uint8_t)((uint8_t)TUSB_XFER_ISOCHRONOUS | (uint8_t)TUSB_ISO_EP_ATT_ADAPTIVE | (uint8_t)TUSB_ISO_EP_ATT_DATA),
       U16_TO_U8S_LE(maxPkt),
       1,
 
       // CS Isochronous Audio Data Endpoint UAC 2.0 (8 bytes)
-      8, TUSB_DESC_CS_ENDPOINT, AUDIO_CS_EP_SUBTYPE_GENERAL,
+      8, TUSB_DESC_CS_ENDPOINT, AUDIO20_CS_EP_SUBTYPE_GENERAL,
       0x00, 0x00, 0x00, U16_TO_U8S_LE(0x0000)
     };
 
@@ -321,7 +321,7 @@ bool tud_audio_set_req_entity_cb(uint8_t rhport, tusb_control_request_t const* p
 
   // Clock Source (ID = 0x04) -> Set Sample Rate
   if (entityID == 0x04) {
-    if (ctrlSel == AUDIO_CS_CTRL_SAM_FREQ && p_request->wLength >= 4) {
+    if (ctrlSel == AUDIO20_CS_CTRL_SAM_FREQ && p_request->wLength >= 4) {
       uint32_t sr = (uint32_t)pBuff[0] |
                     ((uint32_t)pBuff[1] << 8) |
                     ((uint32_t)pBuff[2] << 16) |
@@ -337,11 +337,11 @@ bool tud_audio_set_req_entity_cb(uint8_t rhport, tusb_control_request_t const* p
 
   // Feature Unit (ID = 0x02) -> Mute & Volume
   if (entityID == 0x02) {
-    if (ctrlSel == AUDIO_FU_CTRL_MUTE && p_request->wLength >= 1) {
+    if (ctrlSel == AUDIO20_FU_CTRL_MUTE && p_request->wLength >= 1) {
       g_shared.hostMuted.store(pBuff[0] != 0, std::memory_order_release);
       return true;
     }
-    if (ctrlSel == AUDIO_FU_CTRL_VOLUME && p_request->wLength >= 2) {
+    if (ctrlSel == AUDIO20_FU_CTRL_VOLUME && p_request->wLength >= 2) {
       int16_t volRaw = (int16_t)(pBuff[0] | (pBuff[1] << 8));
       int32_t vol01dB = ((int32_t)volRaw * 10) / 256;
       g_shared.hostVol01dB.store(vol01dB, std::memory_order_release);
@@ -357,11 +357,11 @@ bool tud_audio_get_req_entity_cb(uint8_t rhport, tusb_control_request_t const* p
 
   // Clock Source (ID = 0x04)
   if (entityID == 0x04) {
-    if (ctrlSel == AUDIO_CS_CTRL_SAM_FREQ) {
-      if (p_request->bRequest == AUDIO_CS_REQ_CUR) {
+    if (ctrlSel == AUDIO20_CS_CTRL_SAM_FREQ) {
+      if (p_request->bRequest == AUDIO20_CS_REQ_CUR) {
         uint32_t sr = g_shared.sampleRateHz.load(std::memory_order_acquire);
         return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &sr, sizeof(sr));
-      } else if (p_request->bRequest == AUDIO_CS_REQ_RANGE) {
+      } else if (p_request->bRequest == AUDIO20_CS_REQ_RANGE) {
         // Daftar 3 sample rate diskrit (44.1k, 48k, 96k) sesuai format UAC 2.0 Range
         struct __attribute__((packed)) {
           uint16_t wNumSubRanges;
@@ -380,7 +380,7 @@ bool tud_audio_get_req_entity_cb(uint8_t rhport, tusb_control_request_t const* p
         };
         return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &srRange, sizeof(srRange));
       }
-    } else if (ctrlSel == AUDIO_CS_CTRL_CLK_VALID) {
+    } else if (ctrlSel == AUDIO20_CS_CTRL_CLK_VALID) {
       uint8_t valid = 1;
       return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &valid, sizeof(valid));
     }
@@ -389,15 +389,15 @@ bool tud_audio_get_req_entity_cb(uint8_t rhport, tusb_control_request_t const* p
 
   // Feature Unit (ID = 0x02)
   if (entityID == 0x02) {
-    if (ctrlSel == AUDIO_FU_CTRL_MUTE) {
+    if (ctrlSel == AUDIO20_FU_CTRL_MUTE) {
       uint8_t m = g_shared.hostMuted.load(std::memory_order_acquire) ? 1 : 0;
       return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &m, 1);
     }
-    if (ctrlSel == AUDIO_FU_CTRL_VOLUME) {
-      if (p_request->bRequest == AUDIO_CS_REQ_CUR) {
+    if (ctrlSel == AUDIO20_FU_CTRL_VOLUME) {
+      if (p_request->bRequest == AUDIO20_CS_REQ_CUR) {
         int16_t v = (int16_t)((g_shared.hostVol01dB.load(std::memory_order_acquire) * 256) / 10);
         return tud_audio_buffer_and_schedule_control_xfer(rhport, p_request, &v, 2);
-      } else if (p_request->bRequest == AUDIO_CS_REQ_RANGE) {
+      } else if (p_request->bRequest == AUDIO20_CS_REQ_RANGE) {
         struct __attribute__((packed)) {
           uint16_t wNumSubRanges;
           int16_t  wMIN;
