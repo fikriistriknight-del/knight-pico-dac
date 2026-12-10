@@ -204,7 +204,10 @@ private:
 
     oled.setCursor(0, 12);
     char srBuf[28];
-    snprintf(srBuf, sizeof(srBuf), "%lu-BIT / %.1f kHz", (unsigned long)bd, (float)sr / 1000.0f);
+    uint32_t khzInt = sr / 1000U;
+    uint32_t khzDec = (sr % 1000U) / 100U;
+    snprintf(srBuf, sizeof(srBuf), "%lu-BIT / %lu.%lu kHz",
+             (unsigned long)bd, (unsigned long)khzInt, (unsigned long)khzDec);
     oled.print(srBuf);
 
     if (g_activeDap.bitPerfectBypass) {
@@ -476,12 +479,18 @@ private:
         int b = cursorIdx - 1;
         if (b >= 0 && b < 5) {
           g_activeDap.eqGain01dB[b] = clampI16(g_activeDap.eqGain01dB[b] + step * 5, -120, 120);
+          if (g_activeDap.eqGain01dB[b] != 0) {
+            g_activeDap.eqEnabled = true;
+          }
         }
         break;
       }
       case PAGE_DAP_LIMITER: {
         if (cursorIdx == 1) {
           g_activeDap.limiterMode = (uint8_t)(((int)g_activeDap.limiterMode + step + 3) % 3);
+          if (g_activeDap.limiterMode != LIM_MODE_OFF) {
+            g_activeDap.limiterEnabled = true;
+          }
         } else if (cursorIdx == 2) {
           g_activeDap.limiterThresh01dB = clampI16(g_activeDap.limiterThresh01dB + step * 5, -240, 0);
         } else if (cursorIdx == 3) {
@@ -495,15 +504,23 @@ private:
       }
       case PAGE_DAP_CROSSFEED:
         g_activeDap.crossfeedLevelPct = (uint8_t)clampI16((int16_t)g_activeDap.crossfeedLevelPct + step * 5, 10, 100);
+        g_activeDap.crossfeedEnabled  = true;
         break;
       case PAGE_DAP_BALANCE:
         g_activeDap.balance01dB = clampI16(g_activeDap.balance01dB + step * 5, -60, 60);
+        if (g_activeDap.balance01dB != 0) {
+          g_activeDap.balanceEnabled = true;
+        }
         break;
       case PAGE_DAP_PREAMP:
         g_activeDap.preamp01dB = clampI16(g_activeDap.preamp01dB + step * 5, -180, 120);
+        if (g_activeDap.preamp01dB != 0) {
+          g_activeDap.preampEnabled = true;
+        }
         break;
       case PAGE_DAP_NIGHT:
         g_activeDap.nightIntensityPct = (uint8_t)clampI16((int16_t)g_activeDap.nightIntensityPct + step * 5, 10, 100);
+        g_activeDap.nightEnabled      = true;
         break;
       case PAGE_DAP_FADE:
         g_activeDap.softFadeMs = (uint16_t)clampI16((int16_t)g_activeDap.softFadeMs + step * 10, 10, 200);
@@ -528,8 +545,9 @@ private:
 
     if (page == PAGE_DAP_LIMITER) {
       uint32_t gr = g_shared.limiterGr01dB.load(std::memory_order_relaxed);
-      char grTxt[12];
-      snprintf(grTxt, sizeof(grTxt), "GR:-%.1f", (float)gr / 10.0f);
+      char grTxt[14];
+      snprintf(grTxt, sizeof(grTxt), "GR:-%lu.%lu",
+               (unsigned long)(gr / 10U), (unsigned long)(gr % 10U));
       oled.setCursor(82, 1);
       oled.print(grTxt);
     }
@@ -558,31 +576,50 @@ private:
       case PAGE_DAP_EQ: {
         const char* bNames[5] = { "60Hz ", "230Hz", "910Hz", "3.6k ", "14k  " };
         int b = idx - 1;
-        snprintf(out, sz, "%s : %+.1f dB", bNames[b], (float)g_activeDap.eqGain01dB[b] / 10.0f);
+        int16_t v = g_activeDap.eqGain01dB[b];
+        char sign = (v < 0) ? '-' : '+';
+        int absV = (v < 0) ? -v : v;
+        snprintf(out, sz, "%s : %c%d.%d dB", bNames[b], sign, absV / 10, absV % 10);
         break;
       }
       case PAGE_DAP_LIMITER: {
         const char* mNames[3] = { "OFF", "SOFT", "HARD" };
-        if (idx == 1)      snprintf(out, sz, "Mode   : %s", mNames[g_activeDap.limiterMode]);
-        else if (idx == 2) snprintf(out, sz, "Thresh : %.1f dB", (float)g_activeDap.limiterThresh01dB / 10.0f);
-        else if (idx == 3) snprintf(out, sz, "Attack : %u ms", g_activeDap.limiterAttackMs);
-        else if (idx == 4) snprintf(out, sz, "Release: %u ms", g_activeDap.limiterReleaseMs);
+        if (idx == 1) {
+          snprintf(out, sz, "Mode   : %s", mNames[g_activeDap.limiterMode]);
+        } else if (idx == 2) {
+          int16_t th = g_activeDap.limiterThresh01dB;
+          char sign = (th < 0) ? '-' : '+';
+          int absTh = (th < 0) ? -th : th;
+          snprintf(out, sz, "Thresh : %c%d.%d dB", sign, absTh / 10, absTh % 10);
+        } else if (idx == 3) {
+          snprintf(out, sz, "Attack : %u ms", (unsigned int)g_activeDap.limiterAttackMs);
+        } else if (idx == 4) {
+          snprintf(out, sz, "Release: %u ms", (unsigned int)g_activeDap.limiterReleaseMs);
+        }
         break;
       }
       case PAGE_DAP_CROSSFEED:
-        snprintf(out, sz, "Mix    : %u%%", g_activeDap.crossfeedLevelPct);
+        snprintf(out, sz, "Mix    : %u%%", (unsigned int)g_activeDap.crossfeedLevelPct);
         break;
-      case PAGE_DAP_BALANCE:
-        snprintf(out, sz, "Geser  : %+.1f dB", (float)g_activeDap.balance01dB / 10.0f);
+      case PAGE_DAP_BALANCE: {
+        int16_t bal = g_activeDap.balance01dB;
+        char sign = (bal < 0) ? '-' : '+';
+        int absBal = (bal < 0) ? -bal : bal;
+        snprintf(out, sz, "Geser  : %c%d.%d dB", sign, absBal / 10, absBal % 10);
         break;
-      case PAGE_DAP_PREAMP:
-        snprintf(out, sz, "Gain   : %+.1f dB", (float)g_activeDap.preamp01dB / 10.0f);
+      }
+      case PAGE_DAP_PREAMP: {
+        int16_t pre = g_activeDap.preamp01dB;
+        char sign = (pre < 0) ? '-' : '+';
+        int absPre = (pre < 0) ? -pre : pre;
+        snprintf(out, sz, "Gain   : %c%d.%d dB", sign, absPre / 10, absPre % 10);
         break;
+      }
       case PAGE_DAP_NIGHT:
-        snprintf(out, sz, "Level  : %u%%", g_activeDap.nightIntensityPct);
+        snprintf(out, sz, "Level  : %u%%", (unsigned int)g_activeDap.nightIntensityPct);
         break;
       case PAGE_DAP_FADE:
-        snprintf(out, sz, "Durasi : %u ms", g_activeDap.softFadeMs);
+        snprintf(out, sz, "Durasi : %u ms", (unsigned int)g_activeDap.softFadeMs);
         break;
       default:
         out[0] = '\0';
