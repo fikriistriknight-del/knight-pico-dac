@@ -26,7 +26,7 @@ static Ky040Encoder g_encoder;
 static DisplayUi    g_ui;
 static DspEngine    g_dsp;
 
-// PWM Audio Stereo: GP18 = Kanal Kiri (L), GP19 = Kanal Kanan (R)
+// PWM Audio Stereo Bawaan Pico: GP18 = Kanal Kiri (L), GP19 = Kanal Kanan (R)
 static PWMAudio     g_pwm(18, true);
 
 static volatile bool g_core0SetupDone = false;
