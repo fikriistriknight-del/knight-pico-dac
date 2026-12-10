@@ -1,17 +1,4 @@
 #pragma once
-// ============================================================================
-// KNIGHT-PCM 5102A AUDIO PICO - USB Audio Class 2.0 (UAC2) + HID Consumer
-//
-// Perubahan dari versi UAC1:
-//  1. Memakai UAC2 (driver audio TinyUSB 0.17-0.19 HANYA menerima UAC2).
-//  2. allocInterface()/allocEndpoint() sekarang dipanggil di cabang buf != nullptr
-//     (pola yang sama dengan Adafruit_USBD_HID/MIDI). Sebelumnya cabang itu
-//     tidak pernah jalan, sehingga nomor interface bentrok & AS interface hilang.
-//  3. Callback penerima audio memakai nama yang benar
-//     (tud_audio_rx_done_post_read_cb; tud_audio_rx_done_isr untuk TinyUSB baru).
-//  4. Sample rate lewat Clock Source (entity 0x04), bukan lewat endpoint.
-//  5. Ring buffer: clear() dari sisi USB tidak lagi menulis readIdx (aman 2 core).
-// ============================================================================
 #include <Arduino.h>
 #include <Adafruit_TinyUSB.h>
 #include <atomic>
@@ -32,8 +19,6 @@ struct AudioRingBuffer {
   std::atomic<uint32_t> readIdx{0};
   std::atomic<bool>     flushReq{false};
 
-  // Dipanggil dari sisi USB (core 0). Hanya meminta flush; yang menggeser
-  // readIdx tetap consumer (core 1) di dalam pop().
   inline void __not_in_flash_func(clear)() {
     flushReq.store(true, std::memory_order_release);
   }
@@ -80,19 +65,16 @@ struct AudioRingBuffer {
 extern AudioRingBuffer g_audioRing;
 
 // ============================================================================
-// DESKRIPTOR UAC2 (stereo, 24-bit dalam subslot 3 byte, 44.1k / 48k / 96k)
+// DESKRIPTOR UAC2 (STEREO L+R, 24-BIT / 3-BYTE, 44.1k / 48k / 96k)
 // ============================================================================
 #define UAC2_ENTITY_INPUT_TERMINAL   0x01
 #define UAC2_ENTITY_FEATURE_UNIT     0x02
 #define UAC2_ENTITY_OUTPUT_TERMINAL  0x03
 #define UAC2_ENTITY_CLOCK            0x04
 
-// 96 kHz * 2 ch * 3 byte = 576 byte per 1 ms, ditambah 1 frame cadangan.
 #define UAC2_EP_OUT_MAX_PKT          CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX
 
-// Kompatibilitas nama: TinyUSB 0.20+ mengganti nama macro/konstanta/tipe UAC2
-// (TUD_AUDIO_DESC_* -> TUD_AUDIO20_DESC_*, AUDIO_* -> AUDIO20_*, audio_* -> audio20_*).
-// Versi 0.17-0.19 memakai nama lama, jadi blok ini tidak aktif di sana.
+// Kompatibilitas macro TinyUSB 0.20+ / Adafruit TinyUSB 3.8.0+
 #if defined(TUD_AUDIO20_DESC_IAD_LEN) && !defined(TUD_AUDIO_DESC_IAD_LEN)
   #define TUD_AUDIO_DESC_IAD_LEN TUD_AUDIO20_DESC_IAD_LEN
   #define TUD_AUDIO_DESC_IAD TUD_AUDIO20_DESC_IAD
@@ -119,7 +101,6 @@ extern AudioRingBuffer g_audioRing;
   #define TUD_AUDIO_DESC_FEATURE_UNIT_TWO_CHANNEL_LEN TUD_AUDIO20_DESC_FEATURE_UNIT_LEN(2)
   #define TUD_AUDIO_DESC_FEATURE_UNIT_TWO_CHANNEL(_unitid, _srcid, _c0, _c1, _c2, _stridx) \
           TUD_AUDIO20_DESC_FEATURE_UNIT(_unitid, _srcid, _stridx, _c0, _c1, _c2)
-  #define AUDIO_CHANNEL_CONFIG_NON_PREDEFINED AUDIO20_CHANNEL_CONFIG_NON_PREDEFINED
   #define AUDIO_CLOCK_SOURCE_ATT_INT_PRO_CLK AUDIO20_CLOCK_SOURCE_ATT_INT_PRO_CLK
   #define AUDIO_CLOCK_SOURCE_CTRL_CLK_FRQ_POS AUDIO20_CLOCK_SOURCE_CTRL_CLK_FRQ_POS
   #define AUDIO_CS_AS_INTERFACE_CTRL_LATENCY_POS AUDIO20_CS_AS_INTERFACE_CTRL_LATENCY_POS
@@ -148,6 +129,9 @@ extern AudioRingBuffer g_audioRing;
   #define audio_control_request_t audio20_control_request_t
 #endif
 
+// Konfigurasi kanal Stereo standar: Front Left (0x01) | Front Right (0x02) = 0x03
+#define UAC2_STEREO_CHANNEL_CFG 0x00000003UL
+
 #define UAC2_FUNC_DESC_LEN ( TUD_AUDIO_DESC_IAD_LEN \
   + TUD_AUDIO_DESC_STD_AC_LEN \
   + TUD_AUDIO_DESC_CS_AC_LEN \
@@ -162,7 +146,6 @@ extern AudioRingBuffer g_audioRing;
   + TUD_AUDIO_DESC_STD_AS_ISO_EP_LEN \
   + TUD_AUDIO_DESC_CS_AS_ISO_EP_LEN )
 
-// Panjang ini juga harus dipasang di platformio.ini (CFG_TUD_AUDIO_FUNC_1_DESC_LEN).
 static_assert(UAC2_FUNC_DESC_LEN == CFG_TUD_AUDIO_FUNC_1_DESC_LEN,
   "CFG_TUD_AUDIO_FUNC_1_DESC_LEN di platformio.ini harus sama dengan UAC2_FUNC_DESC_LEN (136)");
 
@@ -170,7 +153,7 @@ static inline int32_t __not_in_flash_func(unpackS24LE)(const uint8_t* p) {
   int32_t val = (int32_t)(((uint32_t)p[0] << 8) |
                           ((uint32_t)p[1] << 16) |
                           ((uint32_t)p[2] << 24));
-  return val >> 8;   // sign-extend 24 -> 32 bit
+  return val >> 8;
 }
 
 class Adafruit_USBD_UAC2 : public Adafruit_USBD_Interface {
@@ -178,61 +161,56 @@ public:
   virtual uint16_t getInterfaceDescriptor(uint8_t itfnum_deprecated, uint8_t* buf, uint16_t bufsize) override {
     (void)itfnum_deprecated;
 
-    // buf == nullptr : hanya minta panjang deskriptor
     if (buf == nullptr) return UAC2_FUNC_DESC_LEN;
     if (bufsize < UAC2_FUNC_DESC_LEN) return 0;
 
-    // Alokasi HARUS di cabang ini (buf != nullptr), sama seperti HID/MIDI Adafruit.
-    uint8_t itfnum   = TinyUSBDevice.allocInterface(2);              // AC + AS
-    uint8_t epout    = TinyUSBDevice.allocEndpoint(TUSB_DIR_OUT);
-    uint8_t strIdx   = TinyUSBDevice.addStringDescriptor("KNIGHT UAC2 24B/96K");
+    uint8_t itfnum = TinyUSBDevice.allocInterface(2);
+    uint8_t epout  = TinyUSBDevice.allocEndpoint(TUSB_DIR_OUT);
+    uint8_t strIdx = TinyUSBDevice.addStringDescriptor("KNIGHT UAC2 24B/96K");
 
     const uint8_t desc[UAC2_FUNC_DESC_LEN] = {
-      // IAD: AC + AS
-      TUD_AUDIO_DESC_IAD(/*_firstitf*/ itfnum, /*_nitfs*/ 0x02, /*_stridx*/ 0x00),
-      // Standard AC interface
-      TUD_AUDIO_DESC_STD_AC(/*_itfnum*/ itfnum, /*_nEPs*/ 0x00, /*_stridx*/ strIdx),
-      // Class-specific AC header
-      TUD_AUDIO_DESC_CS_AC(/*_bcdADC*/ 0x0200, /*_category*/ AUDIO_FUNC_DESKTOP_SPEAKER,
-        /*_totallen*/ TUD_AUDIO_DESC_CLK_SRC_LEN + TUD_AUDIO_DESC_INPUT_TERM_LEN +
-                      TUD_AUDIO_DESC_OUTPUT_TERM_LEN + TUD_AUDIO_DESC_FEATURE_UNIT_TWO_CHANNEL_LEN,
-        /*_ctrl*/ AUDIO_CS_AS_INTERFACE_CTRL_LATENCY_POS),
-      // Clock source (internal, programmable frekuensi)
-      TUD_AUDIO_DESC_CLK_SRC(/*_clkid*/ UAC2_ENTITY_CLOCK, /*_attr*/ AUDIO_CLOCK_SOURCE_ATT_INT_PRO_CLK,
-        /*_ctrl*/ (AUDIO_CTRL_RW << AUDIO_CLOCK_SOURCE_CTRL_CLK_FRQ_POS),
-        /*_assocTerm*/ UAC2_ENTITY_INPUT_TERMINAL, /*_stridx*/ 0x00),
-      // Input terminal: USB streaming, 2 channel
-      TUD_AUDIO_DESC_INPUT_TERM(/*_termid*/ UAC2_ENTITY_INPUT_TERMINAL, /*_termtype*/ AUDIO_TERM_TYPE_USB_STREAMING,
-        /*_assocTerm*/ 0x00, /*_clkid*/ UAC2_ENTITY_CLOCK, /*_nchannelslogical*/ 0x02,
-        /*_channelcfg*/ AUDIO_CHANNEL_CONFIG_NON_PREDEFINED, /*_idxchannelnames*/ 0x00,
-        /*_ctrl*/ 0 * (AUDIO_CTRL_R << AUDIO_IN_TERM_CTRL_CONNECTOR_POS), /*_stridx*/ 0x00),
-      // Output terminal: headphones
-      TUD_AUDIO_DESC_OUTPUT_TERM(/*_termid*/ UAC2_ENTITY_OUTPUT_TERMINAL, /*_termtype*/ AUDIO_TERM_TYPE_OUT_HEADPHONES,
-        /*_assocTerm*/ UAC2_ENTITY_INPUT_TERMINAL, /*_srcid*/ UAC2_ENTITY_FEATURE_UNIT,
-        /*_clkid*/ UAC2_ENTITY_CLOCK, /*_ctrl*/ 0x0000, /*_stridx*/ 0x00),
-      // Feature unit: mute + volume (master, ch1, ch2)
-      TUD_AUDIO_DESC_FEATURE_UNIT_TWO_CHANNEL(/*_unitid*/ UAC2_ENTITY_FEATURE_UNIT, /*_srcid*/ UAC2_ENTITY_INPUT_TERMINAL,
-        /*_ctrlch0master*/ AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_MUTE_POS | AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_VOLUME_POS,
-        /*_ctrlch1*/       AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_MUTE_POS | AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_VOLUME_POS,
-        /*_ctrlch2*/       AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_MUTE_POS | AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_VOLUME_POS,
-        /*_stridx*/ 0x00),
-      // AS interface alt 0 (zero bandwidth)
-      TUD_AUDIO_DESC_STD_AS_INT(/*_itfnum*/ (uint8_t)(itfnum + 1), /*_altset*/ 0x00, /*_nEPs*/ 0x00, /*_stridx*/ 0x00),
-      // AS interface alt 1 (aktif, 1 endpoint OUT)
-      TUD_AUDIO_DESC_STD_AS_INT(/*_itfnum*/ (uint8_t)(itfnum + 1), /*_altset*/ 0x01, /*_nEPs*/ 0x01, /*_stridx*/ 0x00),
-      // Class-specific AS general
-      TUD_AUDIO_DESC_CS_AS_INT(/*_termid*/ UAC2_ENTITY_INPUT_TERMINAL, /*_ctrl*/ AUDIO_CTRL_NONE,
-        /*_formattype*/ AUDIO_FORMAT_TYPE_I, /*_formats*/ AUDIO_DATA_FORMAT_TYPE_I_PCM,
-        /*_nchannelsphysical*/ 0x02, /*_channelcfg*/ AUDIO_CHANNEL_CONFIG_NON_PREDEFINED, /*_stridx*/ 0x00),
-      // Format type I: 3 byte per sample, 24 bit
-      TUD_AUDIO_DESC_TYPE_I_FORMAT(/*_subslotsize*/ 3, /*_bitresolution*/ 24),
-      // Endpoint isochronous OUT (adaptive)
-      TUD_AUDIO_DESC_STD_AS_ISO_EP(/*_ep*/ epout,
-        /*_attr*/ (uint8_t)((uint8_t)TUSB_XFER_ISOCHRONOUS | (uint8_t)TUSB_ISO_EP_ATT_ADAPTIVE | (uint8_t)TUSB_ISO_EP_ATT_DATA),
-        /*_maxEPsize*/ UAC2_EP_OUT_MAX_PKT, /*_interval*/ 0x01),
-      // Class-specific isochronous endpoint
-      TUD_AUDIO_DESC_CS_AS_ISO_EP(/*_attr*/ AUDIO_CS_AS_ISO_DATA_EP_ATT_NON_MAX_PACKETS_OK, /*_ctrl*/ AUDIO_CTRL_NONE,
-        /*_lockdelayunit*/ AUDIO_CS_AS_ISO_DATA_EP_LOCK_DELAY_UNIT_MILLISEC, /*_lockdelay*/ 0x0001)
+      TUD_AUDIO_DESC_IAD(itfnum, 0x02, 0x00),
+      TUD_AUDIO_DESC_STD_AC(itfnum, 0x00, strIdx),
+      TUD_AUDIO_DESC_CS_AC(0x0200, AUDIO_FUNC_DESKTOP_SPEAKER,
+        TUD_AUDIO_DESC_CLK_SRC_LEN + TUD_AUDIO_DESC_INPUT_TERM_LEN +
+        TUD_AUDIO_DESC_OUTPUT_TERM_LEN + TUD_AUDIO_DESC_FEATURE_UNIT_TWO_CHANNEL_LEN,
+        AUDIO_CS_AS_INTERFACE_CTRL_LATENCY_POS),
+      // Clock Source: Frekuensi RW (bit 0..1) + Clock Validity R (bit 2..3)
+      TUD_AUDIO_DESC_CLK_SRC(UAC2_ENTITY_CLOCK, AUDIO_CLOCK_SOURCE_ATT_INT_PRO_CLK,
+        ((AUDIO_CTRL_RW << AUDIO_CLOCK_SOURCE_CTRL_CLK_FRQ_POS) | (AUDIO_CTRL_R << 2)),
+        UAC2_ENTITY_INPUT_TERMINAL, 0x00),
+      // Input Terminal: USB Streaming, 2 Kanal Stereo (FL + FR)
+      TUD_AUDIO_DESC_INPUT_TERM(UAC2_ENTITY_INPUT_TERMINAL, AUDIO_TERM_TYPE_USB_STREAMING,
+        0x00, UAC2_ENTITY_CLOCK, 0x02,
+        UAC2_STEREO_CHANNEL_CFG, 0x00,
+        0 * (AUDIO_CTRL_R << AUDIO_IN_TERM_CTRL_CONNECTOR_POS), 0x00),
+      // Output Terminal: Headphones
+      TUD_AUDIO_DESC_OUTPUT_TERM(UAC2_ENTITY_OUTPUT_TERMINAL, AUDIO_TERM_TYPE_OUT_HEADPHONES,
+        UAC2_ENTITY_INPUT_TERMINAL, UAC2_ENTITY_FEATURE_UNIT,
+        UAC2_ENTITY_CLOCK, 0x0000, 0x00),
+      // Feature Unit: Mute + Volume (Master, L, R)
+      TUD_AUDIO_DESC_FEATURE_UNIT_TWO_CHANNEL(UAC2_ENTITY_FEATURE_UNIT, UAC2_ENTITY_INPUT_TERMINAL,
+        AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_MUTE_POS | AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_VOLUME_POS,
+        AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_MUTE_POS | AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_VOLUME_POS,
+        AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_MUTE_POS | AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_VOLUME_POS,
+        0x00),
+      // AS Interface Alt 0 (Zero Bandwidth)
+      TUD_AUDIO_DESC_STD_AS_INT((uint8_t)(itfnum + 1), 0x00, 0x00, 0x00),
+      // AS Interface Alt 1 (Streaming Aktif)
+      TUD_AUDIO_DESC_STD_AS_INT((uint8_t)(itfnum + 1), 0x01, 0x01, 0x00),
+      // Class-Specific AS General (2 Kanal Stereo FL + FR)
+      TUD_AUDIO_DESC_CS_AS_INT(UAC2_ENTITY_INPUT_TERMINAL, AUDIO_CTRL_NONE,
+        AUDIO_FORMAT_TYPE_I, AUDIO_DATA_FORMAT_TYPE_I_PCM,
+        0x02, UAC2_STEREO_CHANNEL_CFG, 0x00),
+      // Format Type I: Subslot 3 byte, Resolusi 24-bit
+      TUD_AUDIO_DESC_TYPE_I_FORMAT(3, 24),
+      // Isochronous Endpoint OUT (Adaptive)
+      TUD_AUDIO_DESC_STD_AS_ISO_EP(epout,
+        (uint8_t)((uint8_t)TUSB_XFER_ISOCHRONOUS | (uint8_t)TUSB_ISO_EP_ATT_ADAPTIVE | (uint8_t)TUSB_ISO_EP_ATT_DATA),
+        UAC2_EP_OUT_MAX_PKT, 0x01),
+      // Class-Specific Isochronous Endpoint
+      TUD_AUDIO_DESC_CS_AS_ISO_EP(AUDIO_CS_AS_ISO_DATA_EP_ATT_NON_MAX_PACKETS_OK, AUDIO_CTRL_NONE,
+        AUDIO_CS_AS_ISO_DATA_EP_LOCK_DELAY_UNIT_MILLISEC, 0x0001)
     };
 
     memcpy(buf, desc, UAC2_FUNC_DESC_LEN);
@@ -240,7 +218,6 @@ public:
   }
 };
 
-// Nama lama dipertahankan supaya KnightDAC.ino tidak perlu diubah.
 using Adafruit_USBD_UAC1 = Adafruit_USBD_UAC2;
 
 static uint8_t const desc_hid_consumer[] = {
@@ -258,7 +235,6 @@ inline void initUsbComposite() {
   g_usbHid.setPollInterval(4);
   g_usbHid.setReportDescriptor(desc_hid_consumer, sizeof(desc_hid_consumer));
 
-  // Urutan penting: audio dulu (interface 0-1), HID setelahnya (interface 2).
   TinyUSBDevice.addInterface(g_usbAudio);
   g_usbHid.begin();
 
@@ -266,7 +242,6 @@ inline void initUsbComposite() {
     TinyUSBDevice.begin(0);
   }
 
-  // Paksa re-enumerasi bersih agar Android membaca deskriptor terbaru
   TinyUSBDevice.detach();
   delay(300);
   TinyUSBDevice.attach();
@@ -285,19 +260,18 @@ inline void sendHidVolumeStep(int8_t dir) {
 }
 
 // ============================================================================
-// SISI USB (core 0): sample rate, mute/volume host, penerimaan audio
+// SISI USB (CORE 0): SAMPLE RATE, MUTE/VOLUME HOST, PENERIMAAN AUDIO
 // ============================================================================
 static const uint32_t UAC2_RATES[3] = { 44100, 48000, 96000 };
 #define UAC2_N_RATES 3
 
-// Volume UAC2 dalam satuan 1/256 dB. Rentang: -60 dB .. 0 dB, langkah 1 dB.
 #define UAC2_VOL_MIN   (-60 * 256)
 #define UAC2_VOL_MAX   (0)
 #define UAC2_VOL_RES   (256)
 
-static int16_t  s_vol[3]  = { 0, 0, 0 };     // indeks 0 = master, 1 = L, 2 = R
+static int16_t  s_vol[3]  = { 0, 0, 0 };
 static int8_t   s_mute[3] = { 0, 0, 0 };
-static uint32_t s_gainQ16 = 65536;           // 65536 = 0 dB (bit-perfect)
+static uint32_t s_gainQ16 = 65536;
 
 static inline void uac2UpdateGain() {
   int16_t v = s_vol[0];
@@ -315,14 +289,13 @@ static inline void uac2UpdateGain() {
 
 static uint8_t s_rxScratch[CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX];
 
-// Kuras FIFO TinyUSB -> ring buffer (core 0, dipanggil dari callback USB).
 static inline void __not_in_flash_func(uac2DrainRx)() {
   uint16_t avail;
   uint8_t guard = 8;
   while (guard-- && (avail = tud_audio_available()) >= 6) {
     uint16_t want = avail;
     if (want > sizeof(s_rxScratch)) want = sizeof(s_rxScratch);
-    want = (uint16_t)((want / 6) * 6);               // 6 byte = 1 frame stereo 24-bit
+    want = (uint16_t)((want / 6) * 6);
     uint16_t rd = tud_audio_read(s_rxScratch, want);
     uint16_t frames = rd / 6;
     const uint32_t gain = s_gainQ16;
@@ -341,7 +314,6 @@ static inline void __not_in_flash_func(uac2DrainRx)() {
 
 extern "C" {
 
-// TinyUSB 0.17 - 0.19
 bool __not_in_flash_func(tud_audio_rx_done_post_read_cb)(uint8_t rhport, uint16_t n_bytes_received,
                                                          uint8_t func_id, uint8_t ep_out, uint8_t cur_alt_setting) {
   (void)rhport; (void)n_bytes_received; (void)func_id; (void)ep_out;
@@ -350,7 +322,6 @@ bool __not_in_flash_func(tud_audio_rx_done_post_read_cb)(uint8_t rhport, uint16_
   return true;
 }
 
-// TinyUSB 0.20+ (nama callback berbeda; di versi lama fungsi ini tidak dipakai)
 bool __not_in_flash_func(tud_audio_rx_done_isr)(uint8_t rhport, uint16_t n_bytes_received,
                                                 uint8_t func_id, uint8_t ep_out, uint8_t cur_alt_setting) {
   (void)rhport; (void)n_bytes_received; (void)func_id; (void)ep_out;
@@ -377,7 +348,6 @@ bool tud_audio_set_itf_close_EP_cb(uint8_t rhport, tusb_control_request_t const*
   return true;
 }
 
-// ---------------- Clock source (sample rate) ----------------
 static bool uac2ClockGet(uint8_t rhport, audio_control_request_t const* req) {
   if (req->bControlSelector == AUDIO_CS_CTRL_SAM_FREQ) {
     if (req->bRequest == AUDIO_CS_REQ_CUR) {
@@ -416,7 +386,6 @@ static bool uac2ClockSet(audio_control_request_t const* req, uint8_t const* buf)
   return false;
 }
 
-// ---------------- Feature unit (mute / volume) ----------------
 static bool uac2FuGet(uint8_t rhport, audio_control_request_t const* req) {
   uint8_t ch = req->bChannelNumber;
   if (ch > 2) return false;
@@ -457,7 +426,7 @@ static bool uac2FuSet(audio_control_request_t const* req, uint8_t const* buf) {
     if (req->wLength != sizeof(audio_control_cur_2_t)) return false;
     int16_t v = (int16_t)tu_le16toh((uint16_t)((audio_control_cur_2_t const*)buf)->bCur);
     s_vol[ch] = v;
-    if (ch == 0) uac2UpdateGain();   // hanya master yang mengatur gain
+    if (ch == 0) uac2UpdateGain();
     return true;
   }
   return false;
