@@ -93,6 +93,11 @@ static const unsigned char knight_logo[768] PROGMEM = {
 // ============================================================================
 // ENUMERASI MODE & STRUKTUR KONFIGURASI
 // ============================================================================
+enum DacOutputMode : uint8_t {
+  DAC_OUT_PCM_I2S  = 0,
+  DAC_OUT_PICO_PWM = 1
+};
+
 enum LimiterMode : uint8_t {
   LIM_MODE_OFF  = 0,
   LIM_MODE_SOFT = 1,
@@ -139,6 +144,7 @@ struct SystemConfig {
   uint8_t brightnessPct;        // 10..100 step 10
   bool    rotate180;
   uint8_t activePresetIdx;      // 0..4 (P1..P5)
+  uint8_t dacOutputMode;        // DacOutputMode: 0=PCM I2S, 1=PICO PWM
 };
 
 struct PresetSlot {
@@ -172,6 +178,9 @@ struct SharedAudioState {
 
   std::atomic<bool>     userSoftMute{false};
   std::atomic<bool>     flashSyncMute{false};
+
+  std::atomic<uint8_t>  dacOutputMode{DAC_OUT_PCM_I2S};
+  std::atomic<bool>     pcmTestTone{false};
 };
 
 extern SharedAudioState g_shared;
@@ -197,6 +206,7 @@ inline void initDefaultPresets(SystemConfig& sys, PresetSlot presets[5]) {
   sys.brightnessPct   = 80;
   sys.rotate180       = false;
   sys.activePresetIdx = 0;
+  sys.dacOutputMode   = DAC_OUT_PCM_I2S;
 
   DapConfig base = {};
   base.eqEnabled          = false;
