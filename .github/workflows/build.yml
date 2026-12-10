@@ -1,7 +1,8 @@
-name: Build Knight Pico DAC UF2
+name: Build Pico UF2
 
 on:
   push:
+    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
@@ -19,12 +20,10 @@ jobs:
       - name: Install PlatformIO & Compile UF2
         run: |
           pip install -U platformio
-          pio pkg install
-          sed -i 's/^void TinyUSB_Device_Init(uint8_t rhport);/extern "C" void TinyUSB_Device_Init(uint8_t rhport);/' ~/.platformio/packages/framework-arduinopico/libraries/Adafruit_TinyUSB_Arduino/src/Adafruit_TinyUSB.h
           pio run
 
       - name: Upload Firmware UF2 Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: knight-pico-dac-uf2
+          name: KnightDAC-Firmware-UF2
           path: .pio/build/pico/firmware.uf2
