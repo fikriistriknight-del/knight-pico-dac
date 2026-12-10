@@ -1,6 +1,7 @@
 #pragma once
 #include <Arduino.h>
 #include <EEPROM.h>
+#include <stddef.h>
 #include "config.h"
 
 #define FLASH_MAGIC_CODE  0x4B4E4754UL // "KNGT"
@@ -34,7 +35,7 @@ inline void saveAllToFlashNow() {
   for (int i = 0; i < 5; i++) {
     img.presets[i] = g_presets[i];
   }
-  img.crc32 = calcCrc32((const uint8_t*)&img, sizeof(FlashImage) - sizeof(uint32_t));
+  img.crc32 = calcCrc32((const uint8_t*)&img, offsetof(FlashImage, crc32));
 
   g_shared.flashSyncMute.store(true, std::memory_order_release);
   delay(25);
@@ -51,7 +52,7 @@ inline void loadAllFromFlash() {
   FlashImage img = {};
   EEPROM.get(0, img);
 
-  uint32_t expectedCrc = calcCrc32((const uint8_t*)&img, sizeof(FlashImage) - sizeof(uint32_t));
+  uint32_t expectedCrc = calcCrc32((const uint8_t*)&img, offsetof(FlashImage, crc32));
   if (img.magic == FLASH_MAGIC_CODE && img.version == FLASH_STRUCT_VER && img.crc32 == expectedCrc) {
     g_sysCfg = img.sys;
     if (g_sysCfg.activePresetIdx >= 5) g_sysCfg.activePresetIdx = 0;
@@ -62,7 +63,6 @@ inline void loadAllFromFlash() {
     }
   } else {
     initDefaultPresets(g_sysCfg, g_presets);
-    EEPROM.put(0, FlashImage{});
     saveAllToFlashNow();
   }
 
