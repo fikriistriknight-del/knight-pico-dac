@@ -37,14 +37,14 @@ void setup() {
   // 1. Muat konfigurasi & preset permanen dari Flash RP2040 sebelum Core 1 aktif
   loadAllFromFlash();
 
-  // 2. Inisialisasi USB UAC1 (24-bit/44.1k-96k) + HID Consumer Control
+  // 2. Inisialisasi USB UAC2 (24-bit/44.1k-96k) + HID Consumer Control
   initUsbComposite();
 
   // 3. Inisialisasi Encoder KY-040 & OLED SSD1306 (Boot Screen Knight 1.5s)
   g_encoder.begin();
   g_ui.begin();
 
-  // 4. Beri sinyal ke Core 1 bahwa EEPROM & USB siap
+  // 4. Beri sinyal ke Core 1 bahwa Flash & USB siap
   g_core0SetupDone = true;
 }
 
