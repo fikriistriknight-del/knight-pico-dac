@@ -128,6 +128,20 @@ extern AudioRingBuffer g_audioRing;
   #define audio_control_range_4_n_t audio20_control_range_4_n_t
 #endif
 
+// Struktur standar 8-byte paket kontrol USB Audio (kompatibel semua versi TinyUSB)
+struct __attribute__((packed)) knight_audio_ctrl_req_t {
+  uint8_t  bmRequestType;
+  uint8_t  bRequest;
+  uint8_t  bChannelNumber;
+  uint8_t  bControlSelector;
+  uint8_t  bInterface;
+  uint8_t  bEntityID;
+  uint16_t wLength;
+};
+
+static_assert(sizeof(knight_audio_ctrl_req_t) == sizeof(tusb_control_request_t),
+  "Ukuran knight_audio_ctrl_req_t harus sama dengan tusb_control_request_t (8 byte)");
+
 // Konfigurasi kanal Stereo standar: Front Left (0x01) | Front Right (0x02) = 0x03
 #define UAC2_STEREO_CHANNEL_CFG 0x00000003UL
 
@@ -347,7 +361,7 @@ bool tud_audio_set_itf_close_EP_cb(uint8_t rhport, tusb_control_request_t const*
   return true;
 }
 
-static bool uac2ClockGet(uint8_t rhport, audio_control_request_t const* req) {
+static bool uac2ClockGet(uint8_t rhport, knight_audio_ctrl_req_t const* req) {
   if (req->bControlSelector == AUDIO_CS_CTRL_SAM_FREQ) {
     if (req->bRequest == AUDIO_CS_REQ_CUR) {
       audio_control_cur_4_t cur = { (int32_t)tu_htole32(g_shared.sampleRateHz.load(std::memory_order_acquire)) };
@@ -369,7 +383,7 @@ static bool uac2ClockGet(uint8_t rhport, audio_control_request_t const* req) {
   return false;
 }
 
-static bool uac2ClockSet(audio_control_request_t const* req, uint8_t const* buf) {
+static bool uac2ClockSet(knight_audio_ctrl_req_t const* req, uint8_t const* buf) {
   if (req->bRequest != AUDIO_CS_REQ_CUR) return false;
   if (req->bControlSelector != AUDIO_CS_CTRL_SAM_FREQ) return false;
   if (req->wLength != sizeof(audio_control_cur_4_t)) return false;
@@ -385,7 +399,7 @@ static bool uac2ClockSet(audio_control_request_t const* req, uint8_t const* buf)
   return false;
 }
 
-static bool uac2FuGet(uint8_t rhport, audio_control_request_t const* req) {
+static bool uac2FuGet(uint8_t rhport, knight_audio_ctrl_req_t const* req) {
   uint8_t ch = req->bChannelNumber;
   if (ch > 2) return false;
 
@@ -408,7 +422,7 @@ static bool uac2FuGet(uint8_t rhport, audio_control_request_t const* req) {
   return false;
 }
 
-static bool uac2FuSet(audio_control_request_t const* req, uint8_t const* buf) {
+static bool uac2FuSet(knight_audio_ctrl_req_t const* req, uint8_t const* buf) {
   if (req->bRequest != AUDIO_CS_REQ_CUR) return false;
   uint8_t ch = req->bChannelNumber;
   if (ch > 2) return false;
@@ -432,7 +446,7 @@ static bool uac2FuSet(audio_control_request_t const* req, uint8_t const* buf) {
 }
 
 bool tud_audio_get_req_entity_cb(uint8_t rhport, tusb_control_request_t const* p_request) {
-  audio_control_request_t const* req = (audio_control_request_t const*)p_request;
+  knight_audio_ctrl_req_t const* req = (knight_audio_ctrl_req_t const*)p_request;
   if (req->bEntityID == UAC2_ENTITY_CLOCK)        return uac2ClockGet(rhport, req);
   if (req->bEntityID == UAC2_ENTITY_FEATURE_UNIT) return uac2FuGet(rhport, req);
   return false;
@@ -440,7 +454,7 @@ bool tud_audio_get_req_entity_cb(uint8_t rhport, tusb_control_request_t const* p
 
 bool tud_audio_set_req_entity_cb(uint8_t rhport, tusb_control_request_t const* p_request, uint8_t* buf) {
   (void)rhport;
-  audio_control_request_t const* req = (audio_control_request_t const*)p_request;
+  knight_audio_ctrl_req_t const* req = (knight_audio_ctrl_req_t const*)p_request;
   if (req->bEntityID == UAC2_ENTITY_CLOCK)        return uac2ClockSet(req, buf);
   if (req->bEntityID == UAC2_ENTITY_FEATURE_UNIT) return uac2FuSet(req, buf);
   return false;
