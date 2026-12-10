@@ -152,6 +152,11 @@ public:
     __dmb();
     if (g_shared.cfgSeq.load(std::memory_order_acquire) != seq) return;
 
+    if (srChanged) {
+      for (int i = 0; i < 5; i++) eqBands[i].resetState();
+      crossfeedLp.resetState();
+    }
+
     cfg = snap;
     lastSeq = seq;
     currentSampleRate = sr;
@@ -225,7 +230,7 @@ public:
       int32_t rawR = targetPlay ? (inR24 << 8) : 0;
       outL32 = rawL;
       outR32 = rawR;
-      updateTelemetry(inL24 << 3, inR24 << 3, 0);
+      updateTelemetry(targetPlay ? (inL24 << 3) : 0, targetPlay ? (inR24 << 3) : 0, 0);
       return;
     }
 
