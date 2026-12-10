@@ -187,15 +187,23 @@ private:
   }
 
   void drawMainScreen() {
-    bool active = g_shared.streamActive.load(std::memory_order_relaxed);
-    bool muted  = g_shared.hostMuted.load(std::memory_order_relaxed);
-    uint32_t sr = g_shared.sampleRateHz.load(std::memory_order_relaxed);
-    uint32_t bd = g_shared.bitDepth.load(std::memory_order_relaxed);
+    bool active   = g_shared.streamActive.load(std::memory_order_relaxed);
+    bool muted    = g_shared.hostMuted.load(std::memory_order_relaxed);
+    bool testTone = g_shared.pcmTestTone.load(std::memory_order_relaxed);
+    uint8_t mode  = g_shared.dacOutputMode.load(std::memory_order_relaxed);
+    uint32_t sr   = testTone ? 48000U : g_shared.sampleRateHz.load(std::memory_order_relaxed);
+    uint32_t bd   = g_shared.bitDepth.load(std::memory_order_relaxed);
 
     oled.setCursor(0, 0);
-    if (muted)       oled.print("USB MUTE");
-    else if (active) oled.print("USB DAC*");
-    else             oled.print("USB DAC ");
+    if (testTone) {
+      oled.print("TES PCM!");
+    } else if (muted) {
+      oled.print("USB MUTE");
+    } else if (active) {
+      oled.print((mode == DAC_OUT_PICO_PWM) ? "PWM DAC*" : "PCM DAC*");
+    } else {
+      oled.print((mode == DAC_OUT_PICO_PWM) ? "PWM DAC " : "PCM DAC ");
+    }
 
     oled.setCursor(62, 0);
     oled.print("[");
@@ -210,7 +218,7 @@ private:
              (unsigned long)bd, (unsigned long)khzInt, (unsigned long)khzDec);
     oled.print(srBuf);
 
-    if (g_activeDap.bitPerfectBypass) {
+    if (g_activeDap.bitPerfectBypass && !testTone) {
       oled.setCursor(102, 12);
       oled.print("BYP");
     }
@@ -245,15 +253,15 @@ private:
     }
   }
 
-  static constexpr int8_t SETTING_COUNT = 6;
+  static constexpr int8_t SETTING_COUNT = 8;
 
   void handleSettingInput(const EncoderEvents& ev) {
     if (editingParam) {
       if (ev.step != 0) {
-        if (cursorIdx == 1) {
+        if (cursorIdx == 3) {
           int m = ((int)g_sysCfg.screenMode + ev.step + 3) % 3;
           g_sysCfg.screenMode = (uint8_t)m;
-        } else if (cursorIdx == 2) {
+        } else if (cursorIdx == 4) {
           int b = (int)g_sysCfg.brightnessPct + (ev.step * 10);
           if (b < 10) b = 10;
           if (b > 100) b = 100;
@@ -272,26 +280,45 @@ private:
     }
     if (ev.clicked) {
       switch (cursorIdx) {
-        case 0:
+        case 0: {
+          uint8_t nextMode = (g_sysCfg.dacOutputMode == DAC_OUT_PCM_I2S) ? DAC_OUT_PICO_PWM : DAC_OUT_PCM_I2S;
+          g_sysCfg.dacOutputMode = nextMode;
+          g_shared.dacOutputMode.store(nextMode, std::memory_order_release);
+          if (nextMode == DAC_OUT_PICO_PWM) {
+            g_shared.pcmTestTone.store(false, std::memory_order_release);
+          }
+          markConfigDirty();
+          break;
+        }
+        case 1: {
+          bool nextTest = !g_shared.pcmTestTone.load(std::memory_order_relaxed);
+          if (nextTest) {
+            g_sysCfg.dacOutputMode = DAC_OUT_PCM_I2S;
+            g_shared.dacOutputMode.store(DAC_OUT_PCM_I2S, std::memory_order_release);
+          }
+          g_shared.pcmTestTone.store(nextTest, std::memory_order_release);
+          break;
+        }
+        case 2:
           g_sysCfg.vuMeterEnabled = !g_sysCfg.vuMeterEnabled;
           markConfigDirty();
           break;
-        case 1:
-        case 2:
+        case 3:
+        case 4:
           editingParam = true;
           break;
-        case 3:
+        case 5:
           g_sysCfg.rotate180 = !g_sysCfg.rotate180;
           applyOrientationAndBrightness(false);
           markConfigDirty();
           break;
-        case 4:
+        case 6:
           presetSubSlot = g_sysCfg.activePresetIdx;
           cursorIdx = 0;
           scrollTop = 0;
           page = PAGE_PRESET_SUB;
           break;
-        case 5:
+        case 7:
           page = PAGE_MAIN;
           break;
       }
@@ -301,6 +328,7 @@ private:
   void drawSettingList() {
     drawHeader("MENU SETTING");
     const char* scrNames[3] = { "NORMAL", "MEREDUP", "SLEEP" };
+    bool testOn = g_shared.pcmTestTone.load(std::memory_order_relaxed);
     char line[24];
 
     for (int row = 0; row < 4; row++) {
@@ -309,12 +337,14 @@ private:
       int y = 15 + row * 12;
 
       switch (idx) {
-        case 0: snprintf(line, sizeof(line), "VU Meter : %s", g_sysCfg.vuMeterEnabled ? "ON" : "OFF"); break;
-        case 1: snprintf(line, sizeof(line), "Layar    : %s", scrNames[g_sysCfg.screenMode]); break;
-        case 2: snprintf(line, sizeof(line), "Cerah    : %d%%", g_sysCfg.brightnessPct); break;
-        case 3: snprintf(line, sizeof(line), "Putar    : %s", g_sysCfg.rotate180 ? "180" : "0"); break;
-        case 4: snprintf(line, sizeof(line), "Preset   : [%s]", g_presets[g_sysCfg.activePresetIdx].name); break;
-        case 5: snprintf(line, sizeof(line), "< KEMBALI"); break;
+        case 0: snprintf(line, sizeof(line), "Output   : %s", (g_sysCfg.dacOutputMode == DAC_OUT_PICO_PWM) ? "PICO PWM" : "PCM I2S"); break;
+        case 1: snprintf(line, sizeof(line), "Tes PCM  : %s", testOn ? "NADA 1kHz" : "OFF"); break;
+        case 2: snprintf(line, sizeof(line), "VU Meter : %s", g_sysCfg.vuMeterEnabled ? "ON" : "OFF"); break;
+        case 3: snprintf(line, sizeof(line), "Layar    : %s", scrNames[g_sysCfg.screenMode]); break;
+        case 4: snprintf(line, sizeof(line), "Cerah    : %d%%", g_sysCfg.brightnessPct); break;
+        case 5: snprintf(line, sizeof(line), "Putar    : %s", g_sysCfg.rotate180 ? "180" : "0"); break;
+        case 6: snprintf(line, sizeof(line), "Preset   : [%s]", g_presets[g_sysCfg.activePresetIdx].name); break;
+        case 7: snprintf(line, sizeof(line), "< KEMBALI"); break;
       }
       drawListRow(y, line, idx == cursorIdx, (idx == cursorIdx && editingParam));
     }
@@ -338,17 +368,19 @@ private:
         g_activeDap = g_presets[presetSubSlot].dap;
         publishDapConfigToCore1(g_activeDap);
         markConfigDirty();
-        cursorIdx = 4;
+        cursorIdx = 6;
+        scrollTop = 3;
         page = PAGE_SETTING_LIST;
       } else if (cursorIdx == 2) {
         g_sysCfg.activePresetIdx = presetSubSlot;
         g_presets[presetSubSlot].dap = g_activeDap;
         saveAllToFlashNow();
-        cursorIdx = 4;
+        cursorIdx = 6;
+        scrollTop = 3;
         page = PAGE_SETTING_LIST;
       } else {
-        cursorIdx = 4;
-        scrollTop = 1;
+        cursorIdx = 6;
+        scrollTop = 3;
         page = PAGE_SETTING_LIST;
       }
     }
