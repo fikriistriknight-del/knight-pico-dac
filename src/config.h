@@ -158,7 +158,7 @@ struct FlashImage {
 // LOCK-FREE ATOMIC BRIDGE ANTARA CORE 0 (UI/HID) <-> CORE 1 (USB AUDIO + DSP)
 // ============================================================================
 struct SharedAudioState {
-  std::atomic<uint32_t> cfgSeq{1};
+  std::atomic<uint32_t> cfgSeq{0};
 
   std::atomic<uint32_t> sampleRateHz{48000};
   std::atomic<uint32_t> bitDepth{24};
@@ -183,12 +183,12 @@ extern volatile uint32_t g_dspSnapshotSeq;
 extern DapConfig         g_dspStagingCopy;
 
 inline void publishDapConfigToCore1(const DapConfig& cfg) {
-  uint32_t s = g_shared.cfgSeq.load(std::memory_order_relaxed);
-  g_shared.cfgSeq.store(s + 1, std::memory_order_release);
+  uint32_t base = g_shared.cfgSeq.load(std::memory_order_relaxed) & ~1U;
+  g_shared.cfgSeq.store(base + 1U, std::memory_order_release);
   __dmb();
   g_dspStagingCopy = cfg;
   __dmb();
-  g_shared.cfgSeq.store(s + 2, std::memory_order_release);
+  g_shared.cfgSeq.store(base + 2U, std::memory_order_release);
 }
 
 inline void initDefaultPresets(SystemConfig& sys, PresetSlot presets[5]) {
