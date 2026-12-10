@@ -1,49 +1,115 @@
 #include <Arduino.h>
-#include <I2S.h>
-#include <math.h>
+#include <PWMAudio.h>
+#include "config.h"
+#include "usb_audio_hid.h"
+#include "dsp_audio.h"
+#include "flash_storage.h"
+#include "encoder_ky040.h"
+#include "ui_display.h"
 
-// Pin I2S sesuai wiring Pico milik Master
-#define TEST_PIN_DIN  9   // GP9  -> DIN
-#define TEST_PIN_BCK  10  // GP10 -> BCK (GP11 otomatis LRCK)
+// ============================================================================
+// INSTANCE GLOBAL
+// ============================================================================
+SharedAudioState g_shared;
+SystemConfig     g_sysCfg;
+DapConfig        g_activeDap;
+PresetSlot       g_presets[5];
 
-I2S i2s(OUTPUT);
+volatile uint32_t g_dspSnapshotSeq = 0;
+DapConfig         g_dspStagingCopy;
 
-static const uint32_t SAMPLE_RATE = 44100;
-static const float    AMP         = 8000.0f; // Level aman untuk IEM (~25% volume)
+AudioRingBuffer    g_audioRing;
+Adafruit_USBD_UAC1 g_usbAudio;
+Adafruit_USBD_HID  g_usbHid;
 
+static Ky040Encoder g_encoder;
+static DisplayUi    g_ui;
+static DspEngine    g_dsp;
+
+// PWM Audio Stereo: GP18 = Kanal Kiri (L), GP19 = Kanal Kanan (R)
+static PWMAudio     g_pwm(18, true);
+
+static volatile bool g_core0SetupDone = false;
+static volatile bool g_core1Ready     = false;
+
+// ============================================================================
+// CORE 0: SETUP & LOOP (USB HID/CTRL, OLED I2C, ENCODER KY-040, FLASH)
+// ============================================================================
 void setup() {
-  pinMode(LED_BUILTIN, OUTPUT);
+  loadAllFromFlash();
+  initUsbComposite();
 
-  i2s.setDATA(TEST_PIN_DIN);
-  i2s.setBCLK(TEST_PIN_BCK);
-  i2s.setBitsPerSample(16);
-  i2s.begin(SAMPLE_RATE);
+  g_encoder.begin();
+  g_ui.begin();
+
+  g_core0SetupDone = true;
 }
 
 void loop() {
-  const uint32_t halfSecSamples = SAMPLE_RATE / 2;
+  static uint32_t lastUiRefreshMs = 0;
 
-  // 1. Tes Kanal Kiri (Nada 440 Hz) - LED Pico menyala
-  digitalWrite(LED_BUILTIN, HIGH);
-  for (uint32_t i = 0; i < halfSecSamples; i++) {
-    float phase = (2.0f * PI * 440.0f * (float)i) / (float)SAMPLE_RATE;
-    int16_t sL = (int16_t)(sinf(phase) * AMP);
-    i2s.write(sL);
-    i2s.write((int16_t)0);
+  EncoderEvents ev = g_encoder.poll(g_ui.isSleeping);
+  g_ui.handleInput(ev);
+  g_ui.updatePowerState();
+  processFlashAutoSave();
+
+  uint32_t now = millis();
+  if ((now - lastUiRefreshMs) >= 40) {
+    lastUiRefreshMs = now;
+    g_ui.render();
+  }
+}
+
+// ============================================================================
+// CORE 1: SETUP & LOOP AUDIO REAL-TIME (PWM AUDIO OUTPUT)
+// ============================================================================
+void setup1() {
+  while (!g_core0SetupDone) {
+    delay(1);
   }
 
-  // 2. Tes Kanal Kanan (Nada 660 Hz) - LED Pico tetap menyala
-  for (uint32_t i = 0; i < halfSecSamples; i++) {
-    float phase = (2.0f * PI * 660.0f * (float)i) / (float)SAMPLE_RATE;
-    int16_t sR = (int16_t)(sinf(phase) * AMP);
-    i2s.write((int16_t)0);
-    i2s.write(sR);
+  g_pwm.setBuffers(8, 256);
+  g_pwm.begin(48000);
+
+  g_dsp.init(48000);
+  g_core1Ready = true;
+}
+
+void __not_in_flash_func(loop1)() {
+  static uint32_t activeSr = 48000;
+  static int32_t  lastInL  = 0;
+  static int32_t  lastInR  = 0;
+
+  uint32_t hostSr = g_shared.sampleRateHz.load(std::memory_order_acquire);
+  if (hostSr != activeSr) {
+    g_pwm.end();
+    g_pwm.setBuffers(8, 256);
+    g_pwm.begin(hostSr);
+    activeSr = hostSr;
   }
 
-  // 3. Jeda Hening 0.5 detik - LED Pico mati
-  digitalWrite(LED_BUILTIN, LOW);
-  for (uint32_t i = 0; i < halfSecSamples; i++) {
-    i2s.write((int16_t)0);
-    i2s.write((int16_t)0);
+  g_dsp.syncParameters(activeSr);
+
+  bool streamOn   = g_shared.streamActive.load(std::memory_order_acquire);
+  bool hostMute   = g_shared.hostMuted.load(std::memory_order_acquire);
+  bool flashMute  = g_shared.flashSyncMute.load(std::memory_order_acquire);
+  bool targetPlay = streamOn && !hostMute && !flashMute;
+
+  StereoSample24 sample;
+  if (g_audioRing.pop(sample)) {
+    lastInL = sample.l;
+    lastInR = sample.r;
+
+    int32_t outL, outR;
+    g_dsp.processFrame(sample.l, sample.r, targetPlay, outL, outR);
+    g_pwm.write((int16_t)(outL >> 16));
+    g_pwm.write((int16_t)(outR >> 16));
+  } else {
+    int32_t outL, outR;
+    g_dsp.processFrame(lastInL, lastInR, false, outL, outR);
+    lastInL = 0;
+    lastInR = 0;
+    g_pwm.write((int16_t)(outL >> 16));
+    g_pwm.write((int16_t)(outR >> 16));
   }
 }
