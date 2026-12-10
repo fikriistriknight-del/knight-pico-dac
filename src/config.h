@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <atomic>
 #include <stdint.h>
+#include <stdio.h>
 
 // ============================================================================
 // IDENTITAS USB & PIN MAPPING RP2040
@@ -11,7 +12,7 @@
 #define USB_VID_DEFAULT    0x2E8A
 #define USB_PID_DEFAULT    0x5102
 
-// I2S PCM5102A (CATATAN: LRCK wajib BCK + 1 pada PIO I2S arduino-pico)
+// I2S PCM5102A (LRCK otomatis berada di PIN_I2S_BCK + 1)
 #define PIN_I2S_DIN        9
 #define PIN_I2S_BCK        10
 #define PIN_I2S_LRCK       11
@@ -30,13 +31,13 @@
 
 // Konstanta Timing UI & Flash (ms)
 #define BOOT_SPLASH_MS     1500
-#define IDLE_FOCUS_MS      5000   // 5 detik fokus menu layar utama hilang
-#define AUTO_DIM_MS        10000  // 10 detik tanpa aktivitas -> meredup
-#define AUTO_SLEEP_MS      15000  // 15 detik tanpa aktivitas -> layar mati (0xAE)
-#define FLASH_SAVE_DELAY   3000   // 3 detik setelah knop diam -> simpan Flash
+#define IDLE_FOCUS_MS      5000
+#define AUTO_DIM_MS        10000
+#define AUTO_SLEEP_MS      15000
+#define FLASH_SAVE_DELAY   3000
 
 // ============================================================================
-// LOGO BITMAP 128x48 (768 BYTE) - CUSTOM KNIGHT EDITION
+// LOGO BITMAP 128x48 (768 BYTE) - KNIGHT EDITION
 // ============================================================================
 static const unsigned char knight_logo[768] PROGMEM = {
 	0x3f, 0xfe, 0xfe, 0x7c, 0x72, 0x6f, 0xff, 0xff, 0x7f, 0xff, 0xff, 0xbf, 0xcf, 0xff, 0xa3, 0xff, 
