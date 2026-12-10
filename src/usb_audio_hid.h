@@ -126,7 +126,6 @@ extern AudioRingBuffer g_audioRing;
   #define audio_control_cur_4_t audio20_control_cur_4_t
   #define audio_control_range_2_n_t audio20_control_range_2_n_t
   #define audio_control_range_4_n_t audio20_control_range_4_n_t
-  #define audio_control_request_t audio20_control_request_t
 #endif
 
 // Konfigurasi kanal Stereo standar: Front Left (0x01) | Front Right (0x02) = 0x03
