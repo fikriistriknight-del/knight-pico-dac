@@ -295,13 +295,20 @@ static inline void uac2UpdateGainAndOverlay() {
 static uint8_t s_rxScratch[CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX];
 
 // Hanya dipanggil dari konteks Task Core 0 (tidak pernah di ISR)
-// agar FIFO TinyUSB tidak pernah bentrok dan urutan byte 24-bit tetap utuh
+// Mengecek kapasitas sisa ring buffer terlebih dahulu agar tidak membuang frame saat clock drift
 inline void uac2DrainRxTask() {
   uint16_t avail;
   uint8_t guard = 24;
   while (guard-- && (avail = tud_audio_available()) >= 6) {
+    uint32_t freeFrames = g_audioRing.freeSpace();
+    if (freeFrames == 0) {
+      break;
+    }
+
     uint16_t want = avail;
     if (want > sizeof(s_rxScratch)) want = sizeof(s_rxScratch);
+    uint32_t maxBytes = freeFrames * 6U;
+    if (want > maxBytes) want = (uint16_t)maxBytes;
     want = (uint16_t)((want / 6) * 6);
     if (want == 0) break;
 
