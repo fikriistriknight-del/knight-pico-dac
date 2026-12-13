@@ -1,3 +1,4 @@
+// src/flash_storage.h
 #pragma once
 #include <Arduino.h>
 #include <EEPROM.h>
@@ -6,10 +7,10 @@
 #include "dsp_audio.h"
 
 #define FLASH_MAGIC_CODE  0x4B4E4754UL // "KNGT"
-#define FLASH_STRUCT_VER  0x0002
+#define FLASH_STRUCT_VER  0x0003
 #define EEPROM_TOTAL_SIZE 2048
 
-static bool     s_flashDirty = false;
+static bool     s_flashDirty       = false;
 static uint32_t s_lastKnobChangeMs = 0;
 
 static uint32_t calcCrc32(const uint8_t* data, size_t len) {
@@ -28,13 +29,27 @@ inline void markConfigDirty() {
   s_lastKnobChangeMs = millis();
 }
 
+inline void clearConfigDirty() {
+  s_flashDirty = false;
+}
+
+inline bool isConfigDirty() {
+  return s_flashDirty;
+}
+
 inline void saveAllToFlashNow() {
+  if (g_sysCfg.activePresetIdx >= 5) {
+    g_sysCfg.activePresetIdx = 0;
+  }
+  g_presets[g_sysCfg.activePresetIdx].dap = g_activeDap;
+
   FlashImage img = {};
   img.magic   = FLASH_MAGIC_CODE;
   img.version = FLASH_STRUCT_VER;
   img.sys     = g_sysCfg;
   for (int i = 0; i < 5; i++) {
     img.presets[i] = g_presets[i];
+    img.presets[i].name[9] = '\0';
   }
   img.crc32 = calcCrc32((const uint8_t*)&img, offsetof(FlashImage, crc32));
 
@@ -46,6 +61,16 @@ inline void saveAllToFlashNow() {
 
   g_shared.flashSyncMute.store(false, std::memory_order_release);
   s_flashDirty = false;
+}
+
+inline void deletePresetSlotNow(uint8_t idx) {
+  if (idx >= 5) return;
+  initSingleDefaultPreset(idx, g_presets[idx]);
+  if (idx == g_sysCfg.activePresetIdx) {
+    g_activeDap = g_presets[idx].dap;
+    publishDapConfigToCore1(g_activeDap, g_shared.sampleRateHz.load(std::memory_order_acquire));
+  }
+  saveAllToFlashNow();
 }
 
 inline void loadAllFromFlash() {
@@ -64,12 +89,13 @@ inline void loadAllFromFlash() {
       g_presets[i] = img.presets[i];
       g_presets[i].name[9] = '\0';
     }
+    g_activeDap = g_presets[g_sysCfg.activePresetIdx].dap;
   } else {
     initDefaultPresets(g_sysCfg, g_presets);
+    g_activeDap = g_presets[0].dap;
     saveAllToFlashNow();
   }
 
-  g_activeDap = g_presets[g_sysCfg.activePresetIdx].dap;
   publishDapConfigToCore1(g_activeDap, g_shared.sampleRateHz.load(std::memory_order_acquire));
 }
 
