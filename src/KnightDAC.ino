@@ -33,8 +33,8 @@ static PWMAudio     g_pwm(18, true);
 static volatile bool g_core0SetupDone = false;
 static volatile bool g_core1Ready     = false;
 
-// Tabel gelombang sinus 1 kHz murni @ 48 kHz (48 sampel/siklus, level aman -12 dBFS)
-static const int32_t kSine1kTable[48] = {
+// Tabel gelombang sinus 1 kHz murni @ 48 kHz di SRAM (48 sampel/siklus, level aman -12 dBFS)
+__not_in_flash("kSine1kTable") static const int32_t kSine1kTable[48] = {
            0,   70075776,  138951552,  205450240,  268435456,  326825984,
    379619840,  425914368,  464927232,  496003072,  518619136,  532391936,
    536870912,  532391936,  518619136,  496003072,  464927232,  425914368,
@@ -52,11 +52,12 @@ void setup() {
   loadAllFromFlash();
   g_shared.dacOutputMode.store(g_sysCfg.dacOutputMode, std::memory_order_release);
 
+  // Izinkan Core 1 langsung menginisialisasi mesin audio sebelum USB & logo boot berjalan
+  g_core0SetupDone = true;
+
   initUsbComposite();
   g_serialCtrl.begin();
   g_ui.begin();
-
-  g_core0SetupDone = true;
 }
 
 void loop() {
@@ -74,7 +75,8 @@ void loop() {
   processFlashAutoSave();
 
   uint32_t now = millis();
-  if ((now - lastUiRefreshMs) >= 65) {
+  uint32_t uiInterval = (g_shared.sampleRateHz.load(std::memory_order_relaxed) >= 96000U) ? 100U : 85U;
+  if ((now - lastUiRefreshMs) >= uiInterval) {
     lastUiRefreshMs = now;
     uac2DrainRxTask();
     g_ui.render();
@@ -168,7 +170,14 @@ void __not_in_flash_func(loop1)() {
         primedStream = true;
         lastSampleMs = millis();
       } else if (!stalled) {
-        tight_loop_contents();
+        // Tetap suapkan sampel hening ke I2S/PWM agar DMA tidak mengalami underrun
+        if (activeMode == DAC_OUT_PCM_I2S) {
+          g_i2s.write((int32_t)0);
+          g_i2s.write((int32_t)0);
+        } else {
+          g_pwm.write((int16_t)0);
+          g_pwm.write((int16_t)0);
+        }
         return;
       }
     }
@@ -182,7 +191,14 @@ void __not_in_flash_func(loop1)() {
     } else {
       primedStream = false;
       if ((millis() - lastSampleMs) < 35U) {
-        tight_loop_contents();
+        // Jaga kestabilan clock I2S/PWM dengan sampel nol selama jitter singkat
+        if (activeMode == DAC_OUT_PCM_I2S) {
+          g_i2s.write((int32_t)0);
+          g_i2s.write((int32_t)0);
+        } else {
+          g_pwm.write((int16_t)0);
+          g_pwm.write((int16_t)0);
+        }
         return;
       }
       g_dsp.processFrame(lastInL, lastInR, false, outL, outR);
