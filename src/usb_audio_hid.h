@@ -1,3 +1,4 @@
+// src/usb_audio_hid.h
 #pragma once
 #include <Arduino.h>
 #include <Adafruit_TinyUSB.h>
@@ -178,6 +179,8 @@ public:
     uint8_t epout  = TinyUSBDevice.allocEndpoint(TUSB_DIR_OUT);
     uint8_t strIdx = TinyUSBDevice.addStringDescriptor("KNIGHT UAC2 24B/96K");
 
+    // Feature Unit: Master Channel (ch 0) memegang Mute & Volume tunggal
+    // agar Android Audio HAL / ALSA langsung mengikat tombol volume fisik ke DAC
     const uint8_t desc[UAC2_FUNC_DESC_LEN] = {
       TUD_AUDIO_DESC_IAD(itfnum, 0x02, 0x00),
       TUD_AUDIO_DESC_STD_AC(itfnum, 0x00, strIdx),
@@ -196,9 +199,9 @@ public:
         UAC2_ENTITY_INPUT_TERMINAL, UAC2_ENTITY_FEATURE_UNIT,
         UAC2_ENTITY_CLOCK, 0x0000, 0x00),
       TUD_AUDIO_DESC_FEATURE_UNIT_TWO_CHANNEL(UAC2_ENTITY_FEATURE_UNIT, UAC2_ENTITY_INPUT_TERMINAL,
-        AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_MUTE_POS | AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_VOLUME_POS,
-        AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_MUTE_POS | AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_VOLUME_POS,
-        AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_MUTE_POS | AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_VOLUME_POS,
+        (AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_MUTE_POS) | (AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_VOLUME_POS),
+        AUDIO_CTRL_NONE,
+        AUDIO_CTRL_NONE,
         0x00),
       TUD_AUDIO_DESC_STD_AS_INT((uint8_t)(itfnum + 1), 0x00, 0x00, 0x00),
       TUD_AUDIO_DESC_STD_AS_INT((uint8_t)(itfnum + 1), 0x01, 0x01, 0x00),
@@ -247,7 +250,8 @@ inline void initUsbComposite() {
 static const uint32_t UAC2_RATES[3] = { 44100, 48000, 96000 };
 #define UAC2_N_RATES 3
 
-#define UAC2_VOL_MIN   (-60 * 256)
+// Rentang UAC2 standar Android/ALSA: -96.0 dB .. 0.0 dB, resolusi 1.0 dB (256 = 1 dB)
+#define UAC2_VOL_MIN   (-96 * 256)
 #define UAC2_VOL_MAX   (0)
 #define UAC2_VOL_RES   (256)
 
@@ -268,13 +272,20 @@ static inline void uac2UpdateGainAndOverlay() {
   }
 
   int32_t vol01dB = ((int32_t)v * 10) / 256;
-  if (vol01dB < -600) vol01dB = -600;
+  if (vol01dB < -960) vol01dB = -960;
   if (vol01dB > 0)    vol01dB = 0;
 
-  int32_t pct = ((vol01dB + 600) * 100 + 300) / 600;
-  if (pct < 0)   pct = 0;
-  if (pct > 100) pct = 100;
-  if (s_mute[0] != 0) pct = 0;
+  int32_t pct = 0;
+  if (s_mute[0] == 0 && v > UAC2_VOL_MIN) {
+    if (v >= UAC2_VOL_MAX) {
+      pct = 100;
+    } else {
+      float db = (float)v / 256.0f;
+      pct = (int32_t)lroundf(100.0f * powf(10.0f, db / 60.0f));
+      if (pct < 1)   pct = 1;
+      if (pct > 100) pct = 100;
+    }
+  }
 
   g_shared.hostVol01dB.store(vol01dB, std::memory_order_release);
   g_shared.hostVolPct.store((uint8_t)pct, std::memory_order_release);
@@ -283,13 +294,17 @@ static inline void uac2UpdateGainAndOverlay() {
 
 static uint8_t s_rxScratch[CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX];
 
-static inline void __not_in_flash_func(uac2DrainRx)() {
+// Hanya dipanggil dari konteks Task Core 0 (tidak pernah di ISR)
+// agar FIFO TinyUSB tidak pernah bentrok dan urutan byte 24-bit tetap utuh
+inline void uac2DrainRxTask() {
   uint16_t avail;
-  uint8_t guard = 8;
+  uint8_t guard = 12;
   while (guard-- && (avail = tud_audio_available()) >= 6) {
     uint16_t want = avail;
     if (want > sizeof(s_rxScratch)) want = sizeof(s_rxScratch);
     want = (uint16_t)((want / 6) * 6);
+    if (want == 0) break;
+
     uint16_t rd = tud_audio_read(s_rxScratch, want);
     uint16_t frames = rd / 6;
     const uint32_t gain = s_gainQ16;
@@ -308,19 +323,11 @@ static inline void __not_in_flash_func(uac2DrainRx)() {
 
 extern "C" {
 
-bool __not_in_flash_func(tud_audio_rx_done_post_read_cb)(uint8_t rhport, uint16_t n_bytes_received,
-                                                         uint8_t func_id, uint8_t ep_out, uint8_t cur_alt_setting) {
+bool tud_audio_rx_done_post_read_cb(uint8_t rhport, uint16_t n_bytes_received,
+                                    uint8_t func_id, uint8_t ep_out, uint8_t cur_alt_setting) {
   (void)rhport; (void)n_bytes_received; (void)func_id; (void)ep_out;
   if (cur_alt_setting == 0) return true;
-  uac2DrainRx();
-  return true;
-}
-
-bool __not_in_flash_func(tud_audio_rx_done_isr)(uint8_t rhport, uint16_t n_bytes_received,
-                                                uint8_t func_id, uint8_t ep_out, uint8_t cur_alt_setting) {
-  (void)rhport; (void)n_bytes_received; (void)func_id; (void)ep_out;
-  if (cur_alt_setting == 0) return true;
-  uac2DrainRx();
+  uac2DrainRxTask();
   return true;
 }
 
