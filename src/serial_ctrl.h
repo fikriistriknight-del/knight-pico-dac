@@ -45,10 +45,10 @@ public:
   }
 
 private:
-  char   _cdcBuf[192];
+  char   _cdcBuf[256];
   size_t _cdcLen = 0;
 
-  char   _webBuf[192];
+  char   _webBuf[256];
   size_t _webLen = 0;
 
   static int16_t clamp16(int32_t v, int16_t mn, int16_t mx) {
@@ -97,7 +97,7 @@ private:
   }
 
   void processLine(char* line, DisplayUi& ui, Stream& io, bool isWeb) {
-    char rawCopy[192];
+    char rawCopy[256];
     strncpy(rawCopy, line, sizeof(rawCopy) - 1);
     rawCopy[sizeof(rawCopy) - 1] = '\0';
 
@@ -232,7 +232,7 @@ private:
 
     if (strcmp(cmd, "VU") == 0 && nTok >= 2) {
       g_sysCfg.vuMeterEnabled = isOnStr(tok[1]);
-      markConfigDirty();
+      markUiConfigDirty();
       ui.wakeFromSleep();
       sendLine(io, isWeb, g_sysCfg.vuMeterEnabled ? "OK: VU Meter = ON" : "OK: VU Meter = OFF");
       return;
@@ -242,7 +242,7 @@ private:
       if (s < 50) s = 50;
       if (s > 400) s = 400;
       g_sysCfg.vuSensitivityPct = (uint16_t)s;
-      markConfigDirty();
+      markUiConfigDirty();
       ui.wakeFromSleep();
       char out[40];
       snprintf(out, sizeof(out), "OK: Sensitivitas VU = %d%%", s);
@@ -254,7 +254,7 @@ private:
       if (ms < 0) ms = 0;
       if (ms > 5000) ms = 5000;
       g_sysCfg.bootLogoMs = (uint16_t)ms;
-      markConfigDirty();
+      markUiConfigDirty();
       ui.wakeFromSleep();
       char out[44];
       snprintf(out, sizeof(out), "OK: Durasi Logo Boot = %d ms", ms);
@@ -277,7 +277,7 @@ private:
         g_sysCfg.screenMode = SCR_SLEEP;
         ui.sleepNow();
       }
-      markConfigDirty();
+      markUiConfigDirty();
       sendLine(io, isWeb, "OK: Mode layar diperbarui");
       return;
     }
@@ -287,7 +287,7 @@ private:
       if (b > 100) b = 100;
       g_sysCfg.brightnessPct = (uint8_t)b;
       ui.wakeFromSleep();
-      markConfigDirty();
+      markUiConfigDirty();
       char out[36];
       snprintf(out, sizeof(out), "OK: Kecerahan = %d%%", b);
       sendLine(io, isWeb, out);
@@ -296,7 +296,7 @@ private:
     if (strcmp(cmd, "ROT") == 0 && nTok >= 2) {
       g_sysCfg.rotate180 = (atoi(tok[1]) == 180 || isOnStr(tok[1]));
       ui.wakeFromSleep();
-      markConfigDirty();
+      markUiConfigDirty();
       sendLine(io, isWeb, g_sysCfg.rotate180 ? "OK: Rotasi = 180" : "OK: Rotasi = 0");
       return;
     }
@@ -461,7 +461,7 @@ private:
   }
 
   void sendFullStateJson(Stream& io, bool isWeb) {
-    char json[512];
+    char json[640];
     snprintf(json, sizeof(json),
       "{\"t\":\"state\",\"cpu\":%lu,\"sr\":%lu,\"out\":%u,\"test\":%d,\"preset\":%u,\"dirty\":%d,"
       "\"names\":[\"%s\",\"%s\",\"%s\",\"%s\",\"%s\"],"
