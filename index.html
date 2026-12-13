@@ -781,7 +781,7 @@
     t.textContent = msg;
     t.classList.add('show');
     clearTimeout(t._tm);
-    t._tm = setTimeout(() => t.classList.remove('show'), 1800);
+    t._tm = setTimeout(() => t.classList.remove('show'), 2200);
   }
 
   function setConnectionUi(connected) {
@@ -897,7 +897,7 @@
     const col = document.querySelector(`.eq-col[data-band="${b}"]`);
     if (!col) return;
     const clamped = Math.max(-12, Math.min(12, db));
-    const norm = (clamped + 12) / 24; // 0 (bawah -12dB) .. 1 (atas +12dB)
+    const norm = (clamped + 12) / 24;
     const topPct = (1 - norm) * 100;
 
     $('eqVal' + b).textContent = fmtDb(clamped);
@@ -941,7 +941,7 @@
         const pad = 6;
         const usableH = Math.max(20, rect.height - pad * 2);
         const relY = Math.max(0, Math.min(usableH, clientY - (rect.top + pad)));
-        const norm = 1 - (relY / usableH); // 1 atas (+12), 0 bawah (-12)
+        const norm = 1 - (relY / usableH);
         const rawDb = -12 + norm * 24;
         const stepDb = Math.round(rawDb * 2) / 2;
 
@@ -979,7 +979,6 @@
       track.addEventListener('pointerup', stopDrag);
       track.addEventListener('pointercancel', stopDrag);
 
-      // Ketuk ganda pada label dB untuk mengembalikan band tersebut ke 0.0 dB
       col.querySelector('.eq-db').addEventListener('dblclick', () => {
         state.eq[b] = 0;
         updateEqVisual(b, 0);
@@ -1201,7 +1200,7 @@
   window.addEventListener('resize', drawIemCurve);
 
   // ==========================================================================
-  // KONEKSI WEBUSB & AUTO-RECONNECT (VALIDASI ENDPOINT IN/OUT KETAT)
+  // KONEKSI WEBUSB & AUTO-RECONNECT (VALIDASI ENDPOINT IN/OUT + RETRY CLAIM)
   // ==========================================================================
   async function openTargetDevice(targetDev, silent = false) {
     try {
@@ -1237,7 +1236,18 @@
       }
       if (!found) throw new Error('Endpoint WebUSB tidak ditemukan');
 
-      await targetDev.claimInterface(ifaceNum);
+      try {
+        await targetDev.claimInterface(ifaceNum);
+      } catch (claimErr) {
+        try { await targetDev.close(); } catch (_) {}
+        await sleepMs(150);
+        await targetDev.open();
+        if (targetDev.configuration === null) {
+          await targetDev.selectConfiguration(1);
+        }
+        await targetDev.claimInterface(ifaceNum);
+      }
+
       if (altSetting !== 0) {
         await targetDev.selectAlternateInterface(ifaceNum, altSetting);
       }
@@ -1266,7 +1276,11 @@
       }, 75);
     } catch (err) {
       if (!silent) {
-        showToast('GAGAL: ' + (err.message || 'DIBATALKAN'));
+        const rawMsg = err?.message || 'DIBATALKAN';
+        const friendlyMsg = rawMsg.includes('claimInterface')
+          ? 'USB DIKUNCI TAB LAIN / APP MUSIK'
+          : rawMsg;
+        showToast('GAGAL: ' + friendlyMsg);
       }
       device = null;
       setConnectionUi(false);
@@ -1305,6 +1319,15 @@
     setConnectionUi(false);
     if (!silent) showToast('KONEKSI DIPUTUS');
   }
+
+  window.addEventListener('pagehide', () => {
+    if (device && device.opened) {
+      try {
+        device.releaseInterface(ifaceNum).catch(() => {});
+        device.close().catch(() => {});
+      } catch (_) {}
+    }
+  });
 
   navigator.usb?.addEventListener('connect', async (ev) => {
     if (!device && ev.device?.vendorId === 0x2E8A) {
