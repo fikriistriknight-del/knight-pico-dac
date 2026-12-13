@@ -255,7 +255,7 @@ static int16_t  s_vol[3]  = { 0, 0, 0 };
 static int8_t   s_mute[3] = { 0, 0, 0 };
 static uint32_t s_gainQ16 = 65536;
 
-static inline void uac2UpdateGain() {
+static inline void uac2UpdateGainAndOverlay() {
   int16_t v = s_vol[0];
   if (v >= UAC2_VOL_MAX) {
     s_gainQ16 = 65536;
@@ -266,7 +266,19 @@ static inline void uac2UpdateGain() {
     float lin = powf(10.0f, db / 20.0f);
     s_gainQ16 = (uint32_t)(lin * 65536.0f);
   }
-  g_shared.hostVol01dB.store(((int32_t)v * 10) / 256, std::memory_order_release);
+
+  int32_t vol01dB = ((int32_t)v * 10) / 256;
+  if (vol01dB < -600) vol01dB = -600;
+  if (vol01dB > 0)    vol01dB = 0;
+
+  int32_t pct = ((vol01dB + 600) * 100 + 300) / 600;
+  if (pct < 0)   pct = 0;
+  if (pct > 100) pct = 100;
+  if (s_mute[0] != 0) pct = 0;
+
+  g_shared.hostVol01dB.store(vol01dB, std::memory_order_release);
+  g_shared.hostVolPct.store((uint8_t)pct, std::memory_order_release);
+  g_shared.volEventSeq.fetch_add(1U, std::memory_order_release);
 }
 
 static uint8_t s_rxScratch[CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX];
@@ -361,6 +373,7 @@ static bool uac2ClockSet(knight_audio_ctrl_req_t const* req, uint8_t const* buf)
   for (uint8_t i = 0; i < UAC2_N_RATES; i++) {
     if (sr == UAC2_RATES[i]) {
       g_shared.sampleRateHz.store(sr, std::memory_order_release);
+      g_shared.recalcDspReq.store(true, std::memory_order_release);
       g_audioRing.clear();
       return true;
     }
@@ -400,15 +413,24 @@ static bool uac2FuSet(knight_audio_ctrl_req_t const* req, uint8_t const* buf) {
     if (req->wLength != sizeof(audio_control_cur_1_t)) return false;
     s_mute[ch] = ((audio_control_cur_1_t const*)buf)->bCur;
     if (ch == 0) {
-      g_shared.hostMuted.store(s_mute[0] != 0, std::memory_order_release);
+      s_mute[1] = s_mute[2] = s_mute[0];
+    } else {
+      s_mute[0] = (s_mute[1] && s_mute[2]) ? 1 : 0;
     }
+    g_shared.hostMuted.store(s_mute[0] != 0, std::memory_order_release);
+    uac2UpdateGainAndOverlay();
     return true;
   }
   if (req->bControlSelector == AUDIO_FU_CTRL_VOLUME) {
     if (req->wLength != sizeof(audio_control_cur_2_t)) return false;
     int16_t v = (int16_t)tu_le16toh((uint16_t)((audio_control_cur_2_t const*)buf)->bCur);
     s_vol[ch] = v;
-    if (ch == 0) uac2UpdateGain();
+    if (ch == 0) {
+      s_vol[1] = s_vol[2] = v;
+    } else {
+      s_vol[0] = (int16_t)(((int32_t)s_vol[1] + (int32_t)s_vol[2]) / 2);
+    }
+    uac2UpdateGainAndOverlay();
     return true;
   }
   return false;
