@@ -751,6 +751,7 @@
   let rxLineBuf = '';
   let lastUserTxMs = 0;
   let readErrStreak = 0;
+  let uiConnectedState = null;
 
   let webPeakL = 0, webPeakR = 0, webPeakHoldT = 0;
 
@@ -773,6 +774,7 @@
   const $ = (id) => document.getElementById(id);
   const enc = new TextEncoder();
   const dec = new TextDecoder();
+  const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 
   function showToast(msg) {
     const t = $('toast');
@@ -783,6 +785,9 @@
   }
 
   function setConnectionUi(connected) {
+    if (uiConnectedState === connected) return;
+    uiConnectedState = connected;
+
     const btn = $('btnConnect');
     const sub = $('subStatus');
     const dot = $('statusDot');
@@ -850,17 +855,20 @@
 
   let cmdQueue = Promise.resolve();
   function sendCmd(cmd, isTelemetry = false) {
-    if (!device || !device.opened) return;
+    if (!device || !device.opened) return Promise.resolve();
     if (!isTelemetry) {
       lastUserTxMs = Date.now();
     }
-    cmdQueue = cmdQueue.then(async () => {
+    const task = cmdQueue.then(async () => {
+      if (!device || !device.opened) return;
       try {
         await device.transferOut(epOut, enc.encode(cmd + '\n'));
       } catch (e) {
         console.warn('TX err:', e);
       }
     });
+    cmdQueue = task;
+    return task;
   }
 
   function throttle(fn, ms) {
@@ -1193,7 +1201,7 @@
   window.addEventListener('resize', drawIemCurve);
 
   // ==========================================================================
-  // KONEKSI WEBUSB & AUTO-RECONNECT
+  // KONEKSI WEBUSB & AUTO-RECONNECT (VALIDASI ENDPOINT IN/OUT KETAT)
   // ==========================================================================
   async function openTargetDevice(targetDev, silent = false) {
     try {
@@ -1205,21 +1213,34 @@
       }
 
       let found = false;
+      let altSetting = 0;
       for (const iface of targetDev.configuration.interfaces) {
-        const alt = iface.alternates[0];
-        if (alt.interfaceClass === 0xFF) {
-          ifaceNum = iface.interfaceNumber;
-          for (const ep of alt.endpoints) {
-            if (ep.direction === 'in') epIn = ep.endpointNumber;
-            if (ep.direction === 'out') epOut = ep.endpointNumber;
+        for (const alt of iface.alternates) {
+          if (alt.interfaceClass === 0xFF) {
+            let candidateIn = 0;
+            let candidateOut = 0;
+            for (const ep of alt.endpoints) {
+              if (ep.direction === 'in') candidateIn = ep.endpointNumber;
+              if (ep.direction === 'out') candidateOut = ep.endpointNumber;
+            }
+            if (candidateIn !== 0 && candidateOut !== 0) {
+              ifaceNum = iface.interfaceNumber;
+              altSetting = alt.alternateSetting;
+              epIn = candidateIn;
+              epOut = candidateOut;
+              found = true;
+              break;
+            }
           }
-          found = true;
-          break;
         }
+        if (found) break;
       }
-      if (!found) throw new Error('Interface WebUSB tidak ditemukan');
+      if (!found) throw new Error('Endpoint WebUSB tidak ditemukan');
 
       await targetDev.claimInterface(ifaceNum);
+      if (altSetting !== 0) {
+        await targetDev.selectAlternateInterface(ifaceNum, altSetting);
+      }
       await targetDev.controlTransferOut({
         requestType: 'vendor',
         recipient: 'interface',
@@ -1313,7 +1334,7 @@
   async function readLoop() {
     while (rxActive && device && device.opened) {
       try {
-        const res = await device.transferIn(epIn, 256);
+        const res = await device.transferIn(epIn, 512);
         readErrStreak = 0;
         if (res.data && res.data.byteLength > 0) {
           rxLineBuf += dec.decode(res.data);
@@ -1330,7 +1351,7 @@
           if (rxActive) disconnectUsb(true);
           break;
         }
-        await new Promise((r) => setTimeout(r, 80));
+        await sleepMs(80);
       }
     }
   }
@@ -1495,9 +1516,18 @@
   });
 
   $('btnRename').onclick = () => {
-    const raw = $('inpPresetName').value.trim().toUpperCase().replace(/[^A-Z0-9:_-]/g, '');
-    if (!raw) return;
+    const raw = $('inpPresetName').value
+      .trim()
+      .toUpperCase()
+      .replace(/\s+/g, '_')
+      .replace(/[^A-Z0-9:_-]/g, '')
+      .slice(0, 9);
+    if (!raw) {
+      showToast('NAMA PRESET TIDAK VALID');
+      return;
+    }
     const slot = state.preset + 1;
+    $('inpPresetName').value = raw;
     sendCmd(`NAME ${slot} ${raw}`);
     setTimeout(() => sendCmd('GET_STATE'), 45);
     resetAutoSaveCountdown();
@@ -1546,33 +1576,50 @@
         if (Array.isArray(state.eq)) state.eq.forEach((v, i) => { if (i < 10) padded[i] = v; });
         state.eq = padded;
       }
+      const targetSlot = Math.max(0, Math.min(4, parseInt(state.preset, 10) || 0));
+      state.preset = targetSlot;
       syncUiFromState();
-      if (data.names) {
-        data.names.forEach((nm, idx) => sendCmd(`NAME ${idx + 1} ${nm}`));
+
+      const restoreCmds = [];
+      restoreCmds.push(`P${targetSlot + 1}`);
+      if (Array.isArray(data.names)) {
+        data.names.forEach((nm, idx) => {
+          if (idx < 5 && nm) {
+            const cleanNm = String(nm).trim().toUpperCase().replace(/\s+/g, '_').replace(/[^A-Z0-9:_-]/g, '').slice(0, 9);
+            if (cleanNm) restoreCmds.push(`NAME ${idx + 1} ${cleanNm}`);
+          }
+        });
       }
-      sendCmd(`EQ ${state.eq.map((v) => (v / 10).toFixed(1)).join(' ')}`);
-      sendCmd(`EQ ${state.eqEn ? 'ON' : 'OFF'}`);
-      sendCmd(`PRE ${(state.pre / 10).toFixed(1)}`);
-      sendCmd(`PRE ${state.preEn ? 'ON' : 'OFF'}`);
-      sendCmd(`BAL ${(state.bal / 10).toFixed(1)}`);
-      sendCmd(`BAL ${state.balEn ? 'ON' : 'OFF'}`);
-      sendCmd(`CF ${state.cf}`);
-      sendCmd(`CF ${state.cfEn ? 'ON' : 'OFF'}`);
-      sendCmd(`NIGHT ${state.ngt}`);
-      sendCmd(`NIGHT ${state.ngtEn ? 'ON' : 'OFF'}`);
+      restoreCmds.push(`EQ ${state.eq.map((v) => ((v || 0) / 10).toFixed(1)).join(' ')}`);
+      restoreCmds.push(`EQ ${state.eqEn ? 'ON' : 'OFF'}`);
+      restoreCmds.push(`PRE ${(state.pre / 10).toFixed(1)}`);
+      restoreCmds.push(`PRE ${state.preEn ? 'ON' : 'OFF'}`);
+      restoreCmds.push(`BAL ${(state.bal / 10).toFixed(1)}`);
+      restoreCmds.push(`BAL ${state.balEn ? 'ON' : 'OFF'}`);
+      restoreCmds.push(`CF ${state.cf}`);
+      restoreCmds.push(`CF ${state.cfEn ? 'ON' : 'OFF'}`);
+      restoreCmds.push(`NIGHT ${state.ngt}`);
+      restoreCmds.push(`NIGHT ${state.ngtEn ? 'ON' : 'OFF'}`);
       const limModes = ['OFF', 'SOFT', 'HARD'];
-      sendCmd(`LIM ${state.limEn ? (limModes[state.limM] || 'SOFT') : 'OFF'}`);
-      sendCmd(`LIMTH ${(state.limTh / 10).toFixed(1)}`);
-      sendCmd(`FADE ${state.fadeMs}`);
-      sendCmd(`FADE ${state.fadeEn ? 'ON' : 'OFF'}`);
-      sendCmd(`OUT ${state.out === 1 ? 'PWM' : 'PCM'}`);
-      sendCmd(`VU ${state.vuEn ? 'ON' : 'OFF'}`);
-      sendCmd(`VUSENS ${state.vuSens}`);
-      sendCmd(`BOOTMS ${state.bootMs}`);
+      restoreCmds.push(`LIM ${state.limEn ? (limModes[state.limM] || 'SOFT') : 'OFF'}`);
+      restoreCmds.push(`LIMTH ${(state.limTh / 10).toFixed(1)}`);
+      restoreCmds.push(`FADE ${state.fadeMs}`);
+      restoreCmds.push(`FADE ${state.fadeEn ? 'ON' : 'OFF'}`);
+      restoreCmds.push(`BYP ${state.byp ? 'ON' : 'OFF'}`);
+      restoreCmds.push(`OUT ${state.out === 1 ? 'PWM' : 'PCM'}`);
+      restoreCmds.push(`VU ${state.vuEn ? 'ON' : 'OFF'}`);
+      restoreCmds.push(`VUSENS ${state.vuSens}`);
+      restoreCmds.push(`BOOTMS ${state.bootMs}`);
       const scrKeys = ['NORMAL', 'DIM', 'SLEEP'];
-      sendCmd(`SCR ${scrKeys[state.scr] || 'NORMAL'}`);
-      sendCmd(`BRI ${state.bri}`);
-      sendCmd(`ROT ${state.rot ? 180 : 0}`);
+      restoreCmds.push(`SCR ${scrKeys[state.scr] || 'NORMAL'}`);
+      restoreCmds.push(`BRI ${state.bri}`);
+      restoreCmds.push(`ROT ${state.rot ? 180 : 0}`);
+
+      for (const cmd of restoreCmds) {
+        await sendCmd(cmd);
+        await sleepMs(18);
+      }
+      await sendCmd('GET_STATE');
       resetAutoSaveCountdown();
       showToast('RESTORE JSON DITERAPKAN');
     } catch (_) {
@@ -1689,6 +1736,12 @@
   $('sldLimTh').oninput = () => {
     const db = parseFloat($('sldLimTh').value);
     state.limTh = Math.round(db * 10);
+    if (!state.limEn || state.limM === 0) {
+      state.limEn = 1;
+      state.limM = 1;
+      document.querySelectorAll('.lim-mode').forEach((b) => b.classList.toggle('active', b.dataset.mode === 'SOFT'));
+      sendCmd('LIM SOFT');
+    }
     $('valLimTh').textContent = fmtDb(db) + ' dB';
     sendLimTh(db);
     resetAutoSaveCountdown();
