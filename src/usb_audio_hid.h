@@ -74,7 +74,6 @@ extern AudioRingBuffer g_audioRing;
 
 #define UAC2_EP_OUT_MAX_PKT          CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX
 
-// Kompatibilitas macro TinyUSB 0.20+ / Adafruit TinyUSB 3.8.0+
 #if defined(TUD_AUDIO20_DESC_IAD_LEN) && !defined(TUD_AUDIO_DESC_IAD_LEN)
   #define TUD_AUDIO_DESC_IAD_LEN TUD_AUDIO20_DESC_IAD_LEN
   #define TUD_AUDIO_DESC_IAD TUD_AUDIO20_DESC_IAD
@@ -128,7 +127,6 @@ extern AudioRingBuffer g_audioRing;
   #define audio_control_range_4_n_t audio20_control_range_4_n_t
 #endif
 
-// Struktur standar 8-byte paket kontrol USB Audio (kompatibel semua versi TinyUSB)
 struct __attribute__((packed)) knight_audio_ctrl_req_t {
   uint8_t  bmRequestType;
   uint8_t  bRequest;
@@ -142,7 +140,6 @@ struct __attribute__((packed)) knight_audio_ctrl_req_t {
 static_assert(sizeof(knight_audio_ctrl_req_t) == sizeof(tusb_control_request_t),
   "Ukuran knight_audio_ctrl_req_t harus sama dengan tusb_control_request_t (8 byte)");
 
-// Konfigurasi kanal Stereo standar: Front Left (0x01) | Front Right (0x02) = 0x03
 #define UAC2_STEREO_CHANNEL_CFG 0x00000003UL
 
 #define UAC2_FUNC_DESC_LEN ( TUD_AUDIO_DESC_IAD_LEN \
@@ -188,40 +185,30 @@ public:
         TUD_AUDIO_DESC_CLK_SRC_LEN + TUD_AUDIO_DESC_INPUT_TERM_LEN +
         TUD_AUDIO_DESC_OUTPUT_TERM_LEN + TUD_AUDIO_DESC_FEATURE_UNIT_TWO_CHANNEL_LEN,
         AUDIO_CS_AS_INTERFACE_CTRL_LATENCY_POS),
-      // Clock Source: Frekuensi RW (bit 0..1) + Clock Validity R (bit 2..3)
       TUD_AUDIO_DESC_CLK_SRC(UAC2_ENTITY_CLOCK, AUDIO_CLOCK_SOURCE_ATT_INT_PRO_CLK,
         ((AUDIO_CTRL_RW << AUDIO_CLOCK_SOURCE_CTRL_CLK_FRQ_POS) | (AUDIO_CTRL_R << 2)),
         UAC2_ENTITY_INPUT_TERMINAL, 0x00),
-      // Input Terminal: USB Streaming, 2 Kanal Stereo (FL + FR)
       TUD_AUDIO_DESC_INPUT_TERM(UAC2_ENTITY_INPUT_TERMINAL, AUDIO_TERM_TYPE_USB_STREAMING,
         0x00, UAC2_ENTITY_CLOCK, 0x02,
         UAC2_STEREO_CHANNEL_CFG, 0x00,
         0 * (AUDIO_CTRL_R << AUDIO_IN_TERM_CTRL_CONNECTOR_POS), 0x00),
-      // Output Terminal: Headphones
       TUD_AUDIO_DESC_OUTPUT_TERM(UAC2_ENTITY_OUTPUT_TERMINAL, AUDIO_TERM_TYPE_OUT_HEADPHONES,
         UAC2_ENTITY_INPUT_TERMINAL, UAC2_ENTITY_FEATURE_UNIT,
         UAC2_ENTITY_CLOCK, 0x0000, 0x00),
-      // Feature Unit: Mute + Volume (Master, L, R)
       TUD_AUDIO_DESC_FEATURE_UNIT_TWO_CHANNEL(UAC2_ENTITY_FEATURE_UNIT, UAC2_ENTITY_INPUT_TERMINAL,
         AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_MUTE_POS | AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_VOLUME_POS,
         AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_MUTE_POS | AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_VOLUME_POS,
         AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_MUTE_POS | AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_VOLUME_POS,
         0x00),
-      // AS Interface Alt 0 (Zero Bandwidth)
       TUD_AUDIO_DESC_STD_AS_INT((uint8_t)(itfnum + 1), 0x00, 0x00, 0x00),
-      // AS Interface Alt 1 (Streaming Aktif)
       TUD_AUDIO_DESC_STD_AS_INT((uint8_t)(itfnum + 1), 0x01, 0x01, 0x00),
-      // Class-Specific AS General (2 Kanal Stereo FL + FR)
       TUD_AUDIO_DESC_CS_AS_INT(UAC2_ENTITY_INPUT_TERMINAL, AUDIO_CTRL_NONE,
         AUDIO_FORMAT_TYPE_I, AUDIO_DATA_FORMAT_TYPE_I_PCM,
         0x02, UAC2_STEREO_CHANNEL_CFG, 0x00),
-      // Format Type I: Subslot 3 byte, Resolusi 24-bit
       TUD_AUDIO_DESC_TYPE_I_FORMAT(3, 24),
-      // Isochronous Endpoint OUT (Adaptive)
       TUD_AUDIO_DESC_STD_AS_ISO_EP(epout,
         (uint8_t)((uint8_t)TUSB_XFER_ISOCHRONOUS | (uint8_t)TUSB_ISO_EP_ATT_ADAPTIVE | (uint8_t)TUSB_ISO_EP_ATT_DATA),
         UAC2_EP_OUT_MAX_PKT, 0x01),
-      // Class-Specific Isochronous Endpoint
       TUD_AUDIO_DESC_CS_AS_ISO_EP(AUDIO_CS_AS_ISO_DATA_EP_ATT_NON_MAX_PACKETS_OK, AUDIO_CTRL_NONE,
         AUDIO_CS_AS_ISO_DATA_EP_LOCK_DELAY_UNIT_MILLISEC, 0x0001)
     };
@@ -233,7 +220,8 @@ public:
 
 using Adafruit_USBD_UAC1 = Adafruit_USBD_UAC2;
 
-extern Adafruit_USBD_UAC1 g_usbAudio;
+extern Adafruit_USBD_UAC1   g_usbAudio;
+extern Adafruit_USBD_WebUSB g_usbWeb;
 
 inline void initUsbComposite() {
   TinyUSBDevice.setManufacturerDescriptor(USB_MANUFACTURER);
@@ -241,6 +229,8 @@ inline void initUsbComposite() {
   TinyUSBDevice.setID(USB_VID_DEFAULT, USB_PID_DEFAULT);
 
   TinyUSBDevice.addInterface(g_usbAudio);
+  g_usbWeb.setStringDescriptor("KNIGHT WEBUSB CTRL");
+  g_usbWeb.begin();
 
   if (!TinyUSBDevice.isInitialized()) {
     TinyUSBDevice.begin(0);
