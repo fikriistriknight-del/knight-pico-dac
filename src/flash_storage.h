@@ -3,6 +3,7 @@
 #include <EEPROM.h>
 #include <stddef.h>
 #include "config.h"
+#include "dsp_audio.h"
 
 #define FLASH_MAGIC_CODE  0x4B4E4754UL // "KNGT"
 #define FLASH_STRUCT_VER  0x0002
@@ -38,7 +39,7 @@ inline void saveAllToFlashNow() {
   img.crc32 = calcCrc32((const uint8_t*)&img, offsetof(FlashImage, crc32));
 
   g_shared.flashSyncMute.store(true, std::memory_order_release);
-  delay(25);
+  delay(45);
 
   EEPROM.put(0, img);
   EEPROM.commit();
@@ -69,7 +70,7 @@ inline void loadAllFromFlash() {
   }
 
   g_activeDap = g_presets[g_sysCfg.activePresetIdx].dap;
-  publishDapConfigToCore1(g_activeDap);
+  publishDapConfigToCore1(g_activeDap, g_shared.sampleRateHz.load(std::memory_order_acquire));
 }
 
 inline void processFlashAutoSave() {
