@@ -233,23 +233,14 @@ public:
 
 using Adafruit_USBD_UAC1 = Adafruit_USBD_UAC2;
 
-static uint8_t const desc_hid_consumer[] = {
-  TUD_HID_REPORT_DESC_CONSUMER()
-};
-
 extern Adafruit_USBD_UAC1 g_usbAudio;
-extern Adafruit_USBD_HID  g_usbHid;
 
 inline void initUsbComposite() {
   TinyUSBDevice.setManufacturerDescriptor(USB_MANUFACTURER);
   TinyUSBDevice.setProductDescriptor(USB_PRODUCT_NAME);
   TinyUSBDevice.setID(USB_VID_DEFAULT, USB_PID_DEFAULT);
 
-  g_usbHid.setPollInterval(4);
-  g_usbHid.setReportDescriptor(desc_hid_consumer, sizeof(desc_hid_consumer));
-
   TinyUSBDevice.addInterface(g_usbAudio);
-  g_usbHid.begin();
 
   if (!TinyUSBDevice.isInitialized()) {
     TinyUSBDevice.begin(0);
@@ -258,18 +249,6 @@ inline void initUsbComposite() {
   TinyUSBDevice.detach();
   delay(300);
   TinyUSBDevice.attach();
-}
-
-inline void sendHidVolumeStep(int8_t dir) {
-  if (!TinyUSBDevice.mounted() || !g_usbHid.ready()) return;
-  uint16_t usage = 0;
-  if (dir > 0)      usage = HID_USAGE_CONSUMER_VOLUME_INCREMENT;
-  else if (dir < 0) usage = HID_USAGE_CONSUMER_VOLUME_DECREMENT;
-  else              usage = HID_USAGE_CONSUMER_MUTE;
-
-  g_usbHid.sendReport16(0, usage);
-  delay(8);
-  g_usbHid.sendReport16(0, 0);
 }
 
 // ============================================================================
