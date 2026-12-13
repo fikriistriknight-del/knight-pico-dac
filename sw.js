@@ -1,4 +1,4 @@
-const CACHE_NAME = 'knight-dac-mono-v1';
+const CACHE_NAME = 'knight-dac-mono-v2';
 const ASSETS = [
   './',
   './index.html',
