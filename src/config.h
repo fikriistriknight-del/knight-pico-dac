@@ -1,3 +1,4 @@
+// src/config.h
 #pragma once
 #include <Arduino.h>
 #include <atomic>
@@ -24,7 +25,8 @@
 #define OLED_WIDTH         128
 #define OLED_HEIGHT        64
 
-// Konstanta Timing UI & Flash (ms)
+// Konstanta DSP, Timing UI & Flash (ms)
+#define EQ_BAND_COUNT      10
 #define BOOT_SPLASH_MS     1500
 #define AUTO_DIM_MS        10000
 #define AUTO_SLEEP_MS      15000
@@ -86,7 +88,7 @@ static const unsigned char knight_logo[768] PROGMEM = {
 };
 
 // ============================================================================
-// ENUMERASI MODE & STRUKTUR KONFIGURASI
+// ENUMERASI MODE & STRUKTUR KONFIGURASI (10-BAND EQ EDITION)
 // ============================================================================
 enum DacOutputMode : uint8_t {
   DAC_OUT_PCM_I2S  = 0,
@@ -107,47 +109,47 @@ enum ScreenPowerMode : uint8_t {
 
 struct DapConfig {
   bool     eqEnabled;
-  int16_t  eqGain01dB[5];       // -120..+120 (-12.0..+12.0 dB)
+  int16_t  eqGain01dB[EQ_BAND_COUNT]; // 31, 62, 125, 250, 500, 1k, 2k, 4k, 8k, 16k (-120..+120)
 
   bool     limiterEnabled;
-  uint8_t  limiterMode;         // LimiterMode: 0=OFF, 1=SOFT, 2=HARD
-  int16_t  limiterThresh01dB;   // -240..0 (-24.0..0.0 dB)
-  uint16_t limiterAttackMs;     // 1..50 ms
-  uint16_t limiterReleaseMs;    // 10..500 ms
+  uint8_t  limiterMode;               // LimiterMode: 0=OFF, 1=SOFT, 2=HARD
+  int16_t  limiterThresh01dB;         // -240..0 (-24.0..0.0 dB)
+  uint16_t limiterAttackMs;           // 1..50 ms
+  uint16_t limiterReleaseMs;          // 10..500 ms
 
   bool     crossfeedEnabled;
-  uint8_t  crossfeedLevelPct;   // 10..100 %
+  uint8_t  crossfeedLevelPct;         // 10..100 %
 
   bool     balanceEnabled;
-  int16_t  balance01dB;         // -60..+60 (-6.0..+6.0 dB)
+  int16_t  balance01dB;               // -60..+60 (-6.0..+6.0 dB)
 
   bool     preampEnabled;
-  int16_t  preamp01dB;          // -240..+240 (-24.0..+24.0 dB)
+  int16_t  preamp01dB;                // -240..+240 (-24.0..+24.0 dB)
 
   bool     nightEnabled;
-  uint8_t  nightIntensityPct;   // 10..100 %
+  uint8_t  nightIntensityPct;         // 10..100 %
 
   bool     bitPerfectBypass;
 
   bool     softFadeEnabled;
-  uint16_t softFadeMs;          // 10..200 ms
+  uint16_t softFadeMs;                // 10..200 ms
 };
 
-struct BiquadCoefsQ30 {
-  int32_t b0;
-  int32_t b1;
-  int32_t b2;
-  int32_t a1;
-  int32_t a2;
+// Koefisien Biquad Q40 64-bit (diproses dengan akumulator 128-bit bebas osilasi sub-bass)
+struct BiquadCoefsQ40 {
+  int64_t b0;
+  int64_t b1;
+  int64_t b2;
+  int64_t a1;
+  int64_t a2;
   bool    active;
 };
 
-// Paket parameter integer matang yang dihitung di Core 0 -> dibaca Core 1 tanpa FPU
 struct DspPreparedParams {
   uint32_t       sampleRate;
   DapConfig      cfg;
-  BiquadCoefsQ30 eqCoefs[5];
-  BiquadCoefsQ30 cfLpCoefs;
+  BiquadCoefsQ40 eqCoefs[EQ_BAND_COUNT];
+  BiquadCoefsQ40 cfLpCoefs;
 
   int32_t        preampQ16;
   int32_t        balLeftQ16;
@@ -221,19 +223,12 @@ extern DapConfig         g_activeDap;
 extern PresetSlot        g_presets[5];
 extern DspPreparedParams g_dspStagingCopy;
 
-inline void initDefaultPresets(SystemConfig& sys, PresetSlot presets[5]) {
-  sys.vuMeterEnabled   = true;
-  sys.screenMode       = SCR_NORMAL;
-  sys.brightnessPct    = 80;
-  sys.rotate180        = false;
-  sys.activePresetIdx  = 0;
-  sys.dacOutputMode    = DAC_OUT_PCM_I2S;
-  sys.vuSensitivityPct = 100;
-  sys.bootLogoMs       = BOOT_SPLASH_MS;
-
+inline DapConfig makeBaseDapConfig() {
   DapConfig base = {};
   base.eqEnabled          = false;
-  for (int i = 0; i < 5; i++) base.eqGain01dB[i] = 0;
+  for (int i = 0; i < EQ_BAND_COUNT; i++) {
+    base.eqGain01dB[i] = 0;
+  }
   base.limiterEnabled     = true;
   base.limiterMode        = LIM_MODE_SOFT;
   base.limiterThresh01dB  = -10;
@@ -250,35 +245,67 @@ inline void initDefaultPresets(SystemConfig& sys, PresetSlot presets[5]) {
   base.bitPerfectBypass   = false;
   base.softFadeEnabled    = true;
   base.softFadeMs         = 40;
+  return base;
+}
 
-  snprintf(presets[0].name, 10, "P1:FLAT");
-  presets[0].dap = base;
+inline void initSingleDefaultPreset(uint8_t idx, PresetSlot& slot) {
+  DapConfig base = makeBaseDapConfig();
+  switch (idx) {
+    case 0:
+      snprintf(slot.name, 10, "P1:FLAT");
+      slot.dap = base;
+      break;
+    case 1:
+      snprintf(slot.name, 10, "P2:BASS");
+      slot.dap = base;
+      slot.dap.eqEnabled      = true;
+      slot.dap.eqGain01dB[0]  = 55;  // 31 Hz  +5.5 dB
+      slot.dap.eqGain01dB[1]  = 45;  // 62 Hz  +4.5 dB
+      slot.dap.eqGain01dB[2]  = 20;  // 125 Hz +2.0 dB
+      slot.dap.preampEnabled  = true;
+      slot.dap.preamp01dB     = -55;
+      break;
+    case 2:
+      snprintf(slot.name, 10, "P3:VOCAL");
+      slot.dap = base;
+      slot.dap.eqEnabled        = true;
+      slot.dap.eqGain01dB[0]    = -20; // 31 Hz  -2.0 dB
+      slot.dap.eqGain01dB[1]    = -15; // 62 Hz  -1.5 dB
+      slot.dap.eqGain01dB[5]    = 25;  // 1 kHz  +2.5 dB
+      slot.dap.eqGain01dB[6]    = 35;  // 2 kHz  +3.5 dB
+      slot.dap.eqGain01dB[7]    = 25;  // 4 kHz  +2.5 dB
+      slot.dap.crossfeedEnabled = true;
+      break;
+    case 3:
+      snprintf(slot.name, 10, "P4:GAMING");
+      slot.dap = base;
+      slot.dap.nightEnabled      = true;
+      slot.dap.nightIntensityPct = 70;
+      slot.dap.crossfeedEnabled  = true;
+      slot.dap.crossfeedLevelPct = 25;
+      slot.dap.eqEnabled         = true;
+      slot.dap.eqGain01dB[6]     = 25;  // 2 kHz  +2.5 dB
+      slot.dap.eqGain01dB[7]     = 40;  // 4 kHz  +4.0 dB
+      slot.dap.eqGain01dB[8]     = 30;  // 8 kHz  +3.0 dB
+      break;
+    default:
+      snprintf(slot.name, 10, "P5:CUSTOM");
+      slot.dap = base;
+      break;
+  }
+}
 
-  snprintf(presets[1].name, 10, "P2:BASS");
-  presets[1].dap = base;
-  presets[1].dap.eqEnabled      = true;
-  presets[1].dap.eqGain01dB[0]  = 55;
-  presets[1].dap.eqGain01dB[1]  = 25;
-  presets[1].dap.preampEnabled  = true;
-  presets[1].dap.preamp01dB     = -45;
+inline void initDefaultPresets(SystemConfig& sys, PresetSlot presets[5]) {
+  sys.vuMeterEnabled   = true;
+  sys.screenMode       = SCR_NORMAL;
+  sys.brightnessPct    = 80;
+  sys.rotate180        = false;
+  sys.activePresetIdx  = 0;
+  sys.dacOutputMode    = DAC_OUT_PCM_I2S;
+  sys.vuSensitivityPct = 100;
+  sys.bootLogoMs       = BOOT_SPLASH_MS;
 
-  snprintf(presets[2].name, 10, "P3:VOCAL");
-  presets[2].dap = base;
-  presets[2].dap.eqEnabled      = true;
-  presets[2].dap.eqGain01dB[0]  = -20;
-  presets[2].dap.eqGain01dB[2]  = 35;
-  presets[2].dap.eqGain01dB[3]  = 30;
-  presets[2].dap.crossfeedEnabled = true;
-
-  snprintf(presets[3].name, 10, "P4:GAMING");
-  presets[3].dap = base;
-  presets[3].dap.nightEnabled      = true;
-  presets[3].dap.nightIntensityPct = 70;
-  presets[3].dap.crossfeedEnabled  = true;
-  presets[3].dap.crossfeedLevelPct = 25;
-  presets[3].dap.eqEnabled         = true;
-  presets[3].dap.eqGain01dB[3]     = 40;
-
-  snprintf(presets[4].name, 10, "P5:CUSTOM");
-  presets[4].dap = base;
+  for (uint8_t i = 0; i < 5; i++) {
+    initSingleDefaultPreset(i, presets[i]);
+  }
 }
