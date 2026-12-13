@@ -781,7 +781,7 @@
     t.textContent = msg;
     t.classList.add('show');
     clearTimeout(t._tm);
-    t._tm = setTimeout(() => t.classList.remove('show'), 2200);
+    t._tm = setTimeout(() => t.classList.remove('show'), 2500);
   }
 
   function setConnectionUi(connected) {
@@ -1200,7 +1200,7 @@
   window.addEventListener('resize', drawIemCurve);
 
   // ==========================================================================
-  // KONEKSI WEBUSB & AUTO-RECONNECT (VALIDASI ENDPOINT IN/OUT + RETRY CLAIM)
+  // KONEKSI WEBUSB (ANTI-BENTROK TAB TERSEMBUNYI & RETRY CLAIM)
   // ==========================================================================
   async function openTargetDevice(targetDev, silent = false) {
     try {
@@ -1240,7 +1240,7 @@
         await targetDev.claimInterface(ifaceNum);
       } catch (claimErr) {
         try { await targetDev.close(); } catch (_) {}
-        await sleepMs(150);
+        await sleepMs(160);
         await targetDev.open();
         if (targetDev.configuration === null) {
           await targetDev.selectConfiguration(1);
@@ -1278,7 +1278,7 @@
       if (!silent) {
         const rawMsg = err?.message || 'DIBATALKAN';
         const friendlyMsg = rawMsg.includes('claimInterface')
-          ? 'USB DIKUNCI TAB LAIN / APP MUSIK'
+          ? `IF#${ifaceNum} DIKUNCI TAB LAIN / BITCHORD`
           : rawMsg;
         showToast('GAGAL: ' + friendlyMsg);
       }
@@ -1329,8 +1329,9 @@
     }
   });
 
+  // Hanya tab yang aktif di layar yang boleh auto-connect agar tidak berebut antar tab
   navigator.usb?.addEventListener('connect', async (ev) => {
-    if (!device && ev.device?.vendorId === 0x2E8A) {
+    if (document.visibilityState === 'visible' && !device && ev.device?.vendorId === 0x2E8A) {
       await openTargetDevice(ev.device, true);
     }
   });
@@ -1341,9 +1342,8 @@
     }
   });
 
-  // Hubungkan otomatis jika perangkat Pico sudah pernah diberi izin sebelumnya
   window.addEventListener('load', async () => {
-    if ('usb' in navigator) {
+    if ('usb' in navigator && document.visibilityState === 'visible') {
       try {
         const paired = await navigator.usb.getDevices();
         const pico = paired.find((d) => d.vendorId === 0x2E8A);
