@@ -7,7 +7,7 @@
 
 static constexpr int64_t DSP_FULL_SCALE_Q27  = (1LL << 27);
 static constexpr int32_t DSP_FULL_SCALE_I32  = (1L << 27);
-static constexpr int32_t BIQUAD_SHIFT        = 30;
+static constexpr int32_t BIQUAD_SHIFT        = 25;
 static constexpr int64_t BIQUAD_COEF_ONE     = (1LL << BIQUAD_SHIFT);
 
 // 10-Band ISO Standard IEM Frequencies (31 Hz - 16 kHz)
@@ -16,12 +16,45 @@ static constexpr float EQ_FREQS[EQ_BAND_COUNT] = {
   1000.0f, 2000.0f, 4000.0f, 8000.0f, 16000.0f
 };
 
+// Tabel -200 * log10(1 - i/32) untuk konversi Gain Reduction logaritmik cepat di SRAM
+static const uint16_t kLog2Db01Lut[17] = {
+  0, 3, 6, 9, 12, 15, 18, 21, 25, 29, 33, 37, 41, 45, 50, 55, 60
+};
+
 // Clamp ke ±2^30 (memberi headroom +18 dB di atas Q27 sebelum limiter)
 static inline int32_t __not_in_flash_func(clamp64ToDsp)(int64_t val) {
   const int64_t maxLim = (1LL << 30) - 1LL;
   if (val > maxLim)  return (int32_t)maxLim;
   if (val < -maxLim) return (int32_t)(-maxLim);
   return (int32_t)val;
+}
+
+static inline int64_t __not_in_flash_func(clampState64)(int64_t val) {
+  const int64_t maxState = (1LL << 61);
+  if (val > maxState)  return maxState;
+  if (val < -maxState) return -maxState;
+  return val;
+}
+
+static inline uint32_t __not_in_flash_func(gainQ16ToGr01dB)(int32_t gainQ16) {
+  if (gainQ16 >= 65536) return 0;
+  if (gainQ16 <= 1) return 960;
+
+  uint32_t g   = (uint32_t)gainQ16;
+  uint32_t lz  = (uint32_t)__builtin_clz(g);
+  uint32_t oct = (lz > 16U) ? (lz - 16U) : 0U;
+  uint32_t norm = g << oct; // Rentang [32768 .. 65535]
+
+  uint32_t delta = 65536U - norm; // [1 .. 32768]
+  uint32_t idx   = delta >> 11;   // 0 .. 16
+  uint32_t rem   = delta & 0x7FFU;
+  if (idx >= 16U) {
+    return (oct * 60U) + 60U;
+  }
+  uint32_t d0 = kLog2Db01Lut[idx];
+  uint32_t d1 = kLog2Db01Lut[idx + 1U];
+  uint32_t sub = d0 + (((d1 - d0) * rem) >> 11);
+  return (oct * 60U) + sub;
 }
 
 static inline int32_t db01ToQ16(int16_t db01) {
@@ -157,8 +190,7 @@ inline void publishDapConfigToCore1(const DapConfig& cfg, uint32_t sr = 0) {
   g_shared.cfgSeq.store(base + 2U, std::memory_order_release);
 }
 
-// Transposed Direct Form II dengan state internal 64-bit penuh:
-// Presisi tinggi pada 31 Hz & 62 Hz tanpa error-feedback loop & bebas osilasi
+// Transposed Direct Form II dengan state internal 64-bit tersaturasi
 struct BiquadFilter {
   BiquadCoefsQ40 c{ BIQUAD_COEF_ONE, 0, 0, 0, 0, false };
   int64_t z1[2] = {0, 0};
@@ -175,14 +207,14 @@ struct BiquadFilter {
     int64_t acc = c.b0 * (int64_t)x + z1[ch];
     int32_t y   = clamp64ToDsp(acc >> BIQUAD_SHIFT);
 
-    z1[ch] = (c.b1 * (int64_t)x) - (c.a1 * (int64_t)y) + z2[ch];
-    z2[ch] = (c.b2 * (int64_t)x) - (c.a2 * (int64_t)y);
+    z1[ch] = clampState64((c.b1 * (int64_t)x) - (c.a1 * (int64_t)y) + z2[ch]);
+    z2[ch] = clampState64((c.b2 * (int64_t)x) - (c.a2 * (int64_t)y));
 
     // Flush denormal/sub-LSB tail saat sinyal benar-benar hening
     if (x == 0 && y == 0) {
       int64_t az1 = (z1[ch] < 0) ? -z1[ch] : z1[ch];
       int64_t az2 = (z2[ch] < 0) ? -z2[ch] : z2[ch];
-      if (az1 < (1LL << 32) && az2 < (1LL << 32)) {
+      if (az1 < (1LL << 28) && az2 < (1LL << 28)) {
         z1[ch] = 0;
         z2[ch] = 0;
       }
@@ -197,6 +229,7 @@ public:
   DspPreparedParams p{};
   uint32_t          lastSeq = 0;
   uint32_t          currentSampleRate = 48000;
+  bool              wasBypassed = false;
 
   BiquadFilter      eqBands[EQ_BAND_COUNT];
   BiquadFilter      crossfeedLp;
@@ -212,18 +245,21 @@ public:
 
   void init(uint32_t sr) {
     currentSampleRate = sr;
+    resetAllStates();
+    fadeGainQ16 = 0;
+  }
+
+  void __not_in_flash_func(resetAllStates)() {
     for (int i = 0; i < EQ_BAND_COUNT; i++) eqBands[i].resetState();
     crossfeedLp.resetState();
-    fadeGainQ16 = 0;
+    limEnvQ27 = 0;
+    nightEnvQ27 = 0;
   }
 
   // 100% operasi integer di SRAM tanpa memanggil fungsi math/flash
   void __not_in_flash_func(syncParameters)(uint32_t sr) {
     if (sr != currentSampleRate) {
-      for (int i = 0; i < EQ_BAND_COUNT; i++) eqBands[i].resetState();
-      crossfeedLp.resetState();
-      limEnvQ27 = 0;
-      nightEnvQ27 = 0;
+      resetAllStates();
       currentSampleRate = sr;
     }
 
@@ -234,9 +270,22 @@ public:
     __dmb();
     if (g_shared.cfgSeq.load(std::memory_order_acquire) != seq) return;
 
+    bool prevEq = p.cfg.eqEnabled;
+    bool prevCf = p.cfg.crossfeedEnabled;
+
     p = snap;
     lastSeq = seq;
+
+    if ((wasBypassed && !p.cfg.bitPerfectBypass) || (!prevEq && p.cfg.eqEnabled)) {
+      for (int i = 0; i < EQ_BAND_COUNT; i++) eqBands[i].resetState();
+    }
+    if ((wasBypassed && !p.cfg.bitPerfectBypass) || (!prevCf && p.cfg.crossfeedEnabled)) {
+      crossfeedLp.resetState();
+    }
+    wasBypassed = p.cfg.bitPerfectBypass;
+
     for (int i = 0; i < EQ_BAND_COUNT; i++) {
+      if (!p.eqCoefs[i].active) eqBands[i].resetState();
       eqBands[i].c = p.eqCoefs[i];
     }
     crossfeedLp.c = p.cfLpCoefs;
@@ -352,9 +401,7 @@ public:
         sL = (int32_t)(((int64_t)sL * limGainQ16) >> 16);
         sR = (int32_t)(((int64_t)sR * limGainQ16) >> 16);
 
-        int32_t attenRatio = 65536 - limGainQ16;
-        if (attenRatio < 0) attenRatio = 0;
-        gr01dB = (uint32_t)((attenRatio * 240) >> 16);
+        gr01dB = gainQ16ToGr01dB(limGainQ16);
       }
     }
 
