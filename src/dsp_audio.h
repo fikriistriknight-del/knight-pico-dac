@@ -169,8 +169,8 @@ inline void publishDapConfigToCore1(const DapConfig& cfg, uint32_t sr = 0) {
   g_shared.cfgSeq.store(base + 2U, std::memory_order_release);
 }
 
-// Transposed Direct Form II dengan akumulator intermediate 128-bit & state 64-bit:
-// Presisi tinggi pada 31 Hz & 62 Hz @ 96 kHz tanpa overflow maupun osilasi
+// Transposed Direct Form II dengan akumulator int64_t murni (kompatibel ARM 32-bit RP2040):
+// Guard shift 4-bit mencegah overflow 64-bit sekaligus menjaga presisi tinggi di 31 Hz & 62 Hz @ 96 kHz
 struct BiquadFilter {
   BiquadCoefsQ40 c{ BIQUAD_COEF_ONE, 0, 0, 0, 0, false };
   int64_t z1[2] = {0, 0};
@@ -184,20 +184,26 @@ struct BiquadFilter {
   inline int32_t __not_in_flash_func(process)(int32_t x, uint8_t ch) {
     if (!c.active) return x;
 
-    __int128 acc = ((__int128)c.b0 * (__int128)x) + (__int128)z1[ch];
-    int32_t y    = clamp64ToDsp((int64_t)(acc >> BIQUAD_SHIFT));
+    constexpr int32_t STATE_GUARD_SHIFT = 4;
+    constexpr int32_t OUT_SHIFT         = BIQUAD_SHIFT - STATE_GUARD_SHIFT;
 
-    __int128 nz1 = ((__int128)c.b1 * (__int128)x) - ((__int128)c.a1 * (__int128)y) + (__int128)z2[ch];
-    __int128 nz2 = ((__int128)c.b2 * (__int128)x) - ((__int128)c.a2 * (__int128)y);
+    int64_t acc = (((int64_t)c.b0 * (int64_t)x) >> STATE_GUARD_SHIFT) + z1[ch];
+    int32_t y   = clamp64ToDsp(acc >> OUT_SHIFT);
 
-    z1[ch] = (int64_t)nz1;
-    z2[ch] = (int64_t)nz2;
+    int64_t nz1 = (((int64_t)c.b1 * (int64_t)x) >> STATE_GUARD_SHIFT)
+                - (((int64_t)c.a1 * (int64_t)y) >> STATE_GUARD_SHIFT)
+                + z2[ch];
+    int64_t nz2 = (((int64_t)c.b2 * (int64_t)x) >> STATE_GUARD_SHIFT)
+                - (((int64_t)c.a2 * (int64_t)y) >> STATE_GUARD_SHIFT);
+
+    z1[ch] = nz1;
+    z2[ch] = nz2;
 
     // Flush denormal/sub-LSB tail saat sinyal benar-benar hening
     if (x == 0 && y == 0) {
       int64_t az1 = (z1[ch] < 0) ? -z1[ch] : z1[ch];
       int64_t az2 = (z2[ch] < 0) ? -z2[ch] : z2[ch];
-      if (az1 < (1LL << 32) && az2 < (1LL << 32)) {
+      if (az1 < (1LL << 28) && az2 < (1LL << 28)) {
         z1[ch] = 0;
         z2[ch] = 0;
       }
