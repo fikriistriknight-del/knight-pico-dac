@@ -5,8 +5,8 @@
 #include "usb_audio_hid.h"
 #include "dsp_audio.h"
 #include "flash_storage.h"
-#include "encoder_ky040.h"
 #include "ui_display.h"
+#include "serial_ctrl.h"
 
 // ============================================================================
 // INSTANCE GLOBAL
@@ -21,11 +21,10 @@ DapConfig         g_dspStagingCopy;
 
 AudioRingBuffer    g_audioRing;
 Adafruit_USBD_UAC1 g_usbAudio;
-Adafruit_USBD_HID  g_usbHid;
 
-static Ky040Encoder g_encoder;
-static DisplayUi    g_ui;
-static DspEngine    g_dsp;
+static DisplayUi        g_ui;
+static SerialController g_serialCtrl;
+static DspEngine        g_dsp;
 
 // Dua Driver Audio: I2S (PCM5102A: GP9/10/11) & PWM (Pico Bawaan: GP18/19)
 static I2S          g_i2s(OUTPUT);
@@ -47,15 +46,14 @@ static const int32_t kSine1kTable[48] = {
 };
 
 // ============================================================================
-// CORE 0: SETUP & LOOP (USB HID/CTRL, OLED I2C, ENCODER KY-040, FLASH)
+// CORE 0: SETUP & LOOP (USB AUDIO/SERIAL, OLED I2C, FLASH AUTO-SAVE)
 // ============================================================================
 void setup() {
   loadAllFromFlash();
   g_shared.dacOutputMode.store(g_sysCfg.dacOutputMode, std::memory_order_release);
 
   initUsbComposite();
-
-  g_encoder.begin();
+  g_serialCtrl.begin();
   g_ui.begin();
 
   g_core0SetupDone = true;
@@ -64,8 +62,7 @@ void setup() {
 void loop() {
   static uint32_t lastUiRefreshMs = 0;
 
-  EncoderEvents ev = g_encoder.poll(g_ui.isSleeping);
-  g_ui.handleInput(ev);
+  g_serialCtrl.poll(g_ui);
   g_ui.updatePowerState();
   processFlashAutoSave();
 
