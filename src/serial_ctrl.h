@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <ctype.h>
 #include "config.h"
+#include "dsp_audio.h"
 #include "usb_audio_hid.h"
 #include "flash_storage.h"
 #include "ui_display.h"
@@ -15,7 +16,6 @@ public:
   }
 
   void poll(DisplayUi& ui) {
-    // 1. Jalur Cadangan: USB Serial CDC (Serial USB Terminal)
     while (Serial.available() > 0) {
       char c = (char)Serial.read();
       if (c == '\r' || c == '\n') {
@@ -29,7 +29,6 @@ public:
       }
     }
 
-    // 2. Jalur Utama Aplikasi: WebUSB Vendor Interface (Chrome PWA)
     while (g_usbWeb.available() > 0) {
       char c = (char)g_usbWeb.read();
       if (c == '\r' || c == '\n') {
@@ -97,7 +96,6 @@ private:
   }
 
   void processLine(char* line, DisplayUi& ui, Stream& io, bool isWeb) {
-    // Simpan salinan mentah sebelum di-uppercase untuk perintah NAME
     char rawCopy[160];
     strncpy(rawCopy, line, sizeof(rawCopy) - 1);
     rawCopy[sizeof(rawCopy) - 1] = '\0';
@@ -114,7 +112,6 @@ private:
 
     const char* cmd = tok[0];
 
-    // 0. PROTOKOL TELEMETRI & SINKRONISASI WEBUSB PWA
     if (strcmp(cmd, "GET_STATE") == 0) {
       sendFullStateJson(io, isWeb);
       return;
@@ -124,7 +121,6 @@ private:
       return;
     }
 
-    // 1. BANTUAN & STATUS TERMINAL
     if (strcmp(cmd, "HELP") == 0 || strcmp(cmd, "?") == 0) {
       printHelp(io, isWeb);
       return;
@@ -134,7 +130,6 @@ private:
       return;
     }
 
-    // 2. PRESET CEPAT (P1..P5 / LOAD 1..5 / SAVE 1..5 / NAME 1..5 <nama> / RESET)
     if (strlen(cmd) == 2 && cmd[0] == 'P' && cmd[1] >= '1' && cmd[1] <= '5') {
       loadPresetSlot((uint8_t)(cmd[1] - '1'), ui, io, isWeb);
       return;
@@ -160,12 +155,11 @@ private:
     if (strcmp(cmd, "NAME") == 0 && nTok >= 3) {
       int idx = atoi(tok[1]) - 1;
       if (idx >= 0 && idx < 5) {
-        // Ambil nama dari rawCopy setelah token ke-2
         char* s = rawCopy;
         while (*s == ' ' || *s == '\t') s++;
-        while (*s && *s != ' ' && *s != '\t') s++; // skip NAME
+        while (*s && *s != ' ' && *s != '\t') s++;
         while (*s == ' ' || *s == '\t') s++;
-        while (*s && *s != ' ' && *s != '\t') s++; // skip index
+        while (*s && *s != ' ' && *s != '\t') s++;
         while (*s == ' ' || *s == '\t') s++;
 
         char cleanName[10] = {0};
@@ -192,7 +186,7 @@ private:
     if (strcmp(cmd, "RESET") == 0) {
       initDefaultPresets(g_sysCfg, g_presets);
       g_activeDap = g_presets[0].dap;
-      publishDapConfigToCore1(g_activeDap);
+      publishDapConfigToCore1(g_activeDap, g_shared.sampleRateHz.load(std::memory_order_acquire));
       g_shared.dacOutputMode.store(g_sysCfg.dacOutputMode, std::memory_order_release);
       saveAllToFlashNow();
       ui.wakeFromSleep();
@@ -200,7 +194,6 @@ private:
       return;
     }
 
-    // 3. OUTPUT & TES NADA 1kHz
     if (strcmp(cmd, "OUT") == 0 && nTok >= 2) {
       if (strcmp(tok[1], "PCM") == 0 || strcmp(tok[1], "I2S") == 0) {
         g_sysCfg.dacOutputMode = DAC_OUT_PCM_I2S;
@@ -211,7 +204,6 @@ private:
       } else if (strcmp(tok[1], "PWM") == 0) {
         g_sysCfg.dacOutputMode = DAC_OUT_PICO_PWM;
         g_shared.dacOutputMode.store(DAC_OUT_PICO_PWM, std::memory_order_release);
-        g_shared.pcmTestTone.store(false, std::memory_order_release);
         markConfigDirty();
         ui.wakeFromSleep();
         sendLine(io, isWeb, "OK: Output = PICO PWM");
@@ -220,17 +212,12 @@ private:
     }
     if (strcmp(cmd, "TEST") == 0 && nTok >= 2) {
       bool on = isOnStr(tok[1]);
-      if (on) {
-        g_sysCfg.dacOutputMode = DAC_OUT_PCM_I2S;
-        g_shared.dacOutputMode.store(DAC_OUT_PCM_I2S, std::memory_order_release);
-      }
       g_shared.pcmTestTone.store(on, std::memory_order_release);
       ui.wakeFromSleep();
       sendLine(io, isWeb, on ? "OK: Tes Nada 1kHz = ON" : "OK: Tes Nada 1kHz = OFF");
       return;
     }
 
-    // 4. LAYAR OLED, SENSITIVITAS VU & DURASI LOGO BOOT
     if (strcmp(cmd, "VU") == 0 && nTok >= 2) {
       g_sysCfg.vuMeterEnabled = isOnStr(tok[1]);
       markConfigDirty();
@@ -302,7 +289,6 @@ private:
       return;
     }
 
-    // 5. 5-BAND EQUALIZER
     if (strcmp(cmd, "EQ") == 0 && nTok >= 2) {
       if (strcmp(tok[1], "FLAT") == 0 || strcmp(tok[1], "RESET") == 0) {
         for (int i = 0; i < 5; i++) g_activeDap.eqGain01dB[i] = 0;
@@ -330,7 +316,6 @@ private:
       return;
     }
 
-    // 6. DSP LAINNYA (BYP, PRE, BAL, CF, NIGHT, LIM, LIMTH, FADE)
     if (strcmp(cmd, "BYP") == 0 && nTok >= 2) {
       g_activeDap.bitPerfectBypass = isOnStr(tok[1]);
       commitDapChange(ui);
@@ -343,7 +328,7 @@ private:
       } else if (strcmp(tok[1], "ON") == 0) {
         g_activeDap.preampEnabled = true;
       } else {
-        g_activeDap.preamp01dB = clamp16(parseDb01(tok[1]), -180, 120);
+        g_activeDap.preamp01dB = clamp16(parseDb01(tok[1]), -240, 240);
         g_activeDap.preampEnabled = (g_activeDap.preamp01dB != 0);
       }
       commitDapChange(ui);
@@ -437,7 +422,7 @@ private:
   }
 
   void commitDapChange(DisplayUi& ui) {
-    publishDapConfigToCore1(g_activeDap);
+    publishDapConfigToCore1(g_activeDap, g_shared.sampleRateHz.load(std::memory_order_acquire));
     markConfigDirty();
     ui.wakeFromSleep();
   }
@@ -521,7 +506,7 @@ private:
     sendLine(io, isWeb, "=== PERINTAH CADANGAN KNIGHT DAC ===");
     sendLine(io, isWeb, "P1..P5 | SAVE [1..5] | NAME <1..5> <NAMA> | RESET");
     sendLine(io, isWeb, "EQ b1 b2 b3 b4 b5 | EQB <1..5> <dB> | EQ ON/OFF/FLAT");
-    sendLine(io, isWeb, "BYP ON/OFF | PRE <-18..12> | BAL <-6..6>");
+    sendLine(io, isWeb, "BYP ON/OFF | PRE <-24..24> | BAL <-6..6>");
     sendLine(io, isWeb, "CF <10..100/OFF> | NIGHT <10..100/OFF>");
     sendLine(io, isWeb, "LIM SOFT/HARD/OFF | LIMTH <-24..0> | FADE <10..200>");
     sendLine(io, isWeb, "OUT PCM/PWM | TEST ON/OFF");
