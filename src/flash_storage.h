@@ -11,7 +11,8 @@
 #define FLASH_STRUCT_VER  0x0003
 #define EEPROM_TOTAL_SIZE 2048
 
-static bool     s_flashDirty       = false;
+static bool     s_dspDirty         = false;
+static bool     s_uiDirty          = false;
 static uint32_t s_lastKnobChangeMs = 0;
 
 static uint32_t calcCrc32(const uint8_t* data, size_t len) {
@@ -26,16 +27,22 @@ static uint32_t calcCrc32(const uint8_t* data, size_t len) {
 }
 
 inline void markConfigDirty() {
-  s_flashDirty = true;
+  s_dspDirty = true;
+  s_lastKnobChangeMs = millis();
+}
+
+inline void markUiConfigDirty() {
+  s_uiDirty = true;
   s_lastKnobChangeMs = millis();
 }
 
 inline void clearConfigDirty() {
-  s_flashDirty = false;
+  s_dspDirty = false;
+  s_uiDirty  = false;
 }
 
 inline bool isConfigDirty() {
-  return s_flashDirty;
+  return (s_dspDirty || s_uiDirty);
 }
 
 inline void saveAllToFlashNow() {
@@ -57,18 +64,23 @@ inline void saveAllToFlashNow() {
   FlashImage existing = {};
   EEPROM.get(0, existing);
   if (memcmp(&existing, &img, sizeof(FlashImage)) == 0) {
-    s_flashDirty = false;
+    clearConfigDirty();
     return;
   }
 
-  g_shared.flashSyncMute.store(true, std::memory_order_release);
-  delay(15);
+  bool isStreaming = g_shared.streamActive.load(std::memory_order_acquire);
+  if (isStreaming) {
+    g_shared.flashSyncMute.store(true, std::memory_order_release);
+    delay(12);
+  }
 
   EEPROM.put(0, img);
   EEPROM.commit();
 
-  g_shared.flashSyncMute.store(false, std::memory_order_release);
-  s_flashDirty = false;
+  if (isStreaming) {
+    g_shared.flashSyncMute.store(false, std::memory_order_release);
+  }
+  clearConfigDirty();
 }
 
 inline void deletePresetSlotNow(uint8_t idx) {
@@ -108,8 +120,15 @@ inline void loadAllFromFlash() {
 }
 
 inline void processFlashAutoSave() {
-  if (!s_flashDirty) return;
-  if ((millis() - s_lastKnobChangeMs) >= FLASH_SAVE_DELAY) {
-    saveAllToFlashNow();
+  if (!s_dspDirty && !s_uiDirty) return;
+  if ((millis() - s_lastKnobChangeMs) < FLASH_SAVE_DELAY) return;
+
+  // Jika hanya pengaturan layar/UI yang berubah, tunggu sampai musik berhenti agar audio tidak terputus
+  if (!s_dspDirty && s_uiDirty) {
+    if (g_shared.streamActive.load(std::memory_order_acquire)) {
+      return;
+    }
   }
+
+  saveAllToFlashNow();
 }
