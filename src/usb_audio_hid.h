@@ -75,6 +75,9 @@ extern AudioRingBuffer g_audioRing;
 
 #define UAC2_EP_OUT_MAX_PKT          CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX
 
+static_assert((CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX % 6) == 0,
+  "CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX harus kelipatan 6 byte (stereo 24-bit)");
+
 #if defined(TUD_AUDIO20_DESC_IAD_LEN) && !defined(TUD_AUDIO_DESC_IAD_LEN)
   #define TUD_AUDIO_DESC_IAD_LEN TUD_AUDIO20_DESC_IAD_LEN
   #define TUD_AUDIO_DESC_IAD TUD_AUDIO20_DESC_IAD
@@ -295,7 +298,7 @@ static inline void uac2UpdateGainAndOverlay() {
 static uint8_t s_rxScratch[CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX];
 
 // Hanya dipanggil dari konteks Task Core 0 (tidak pernah di ISR)
-// Mengecek kapasitas sisa ring buffer terlebih dahulu agar tidak membuang frame saat clock drift
+// agar FIFO TinyUSB tidak pernah bentrok dan urutan byte 24-bit tetap utuh
 inline void uac2DrainRxTask() {
   uint16_t avail;
   uint8_t guard = 24;
@@ -307,8 +310,8 @@ inline void uac2DrainRxTask() {
 
     uint16_t want = avail;
     if (want > sizeof(s_rxScratch)) want = sizeof(s_rxScratch);
-    uint32_t maxBytes = freeFrames * 6U;
-    if (want > maxBytes) want = (uint16_t)maxBytes;
+    uint32_t maxBytesByRing = freeFrames * 6U;
+    if (want > maxBytesByRing) want = (uint16_t)maxBytesByRing;
     want = (uint16_t)((want / 6) * 6);
     if (want == 0) break;
 
@@ -323,7 +326,9 @@ inline void uac2DrainRxTask() {
         l = (int32_t)(((int64_t)l * gain) >> 16);
         r = (int32_t)(((int64_t)r * gain) >> 16);
       }
-      g_audioRing.push(l, r);
+      if (!g_audioRing.push(l, r)) {
+        break;
+      }
     }
   }
 }
