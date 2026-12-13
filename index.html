@@ -1,3 +1,4 @@
+<!-- index.html -->
 <!DOCTYPE html>
 <html lang="id">
 <head>
@@ -20,7 +21,7 @@
       -webkit-tap-highlight-color: transparent;
       user-select: none;
     }
-    body {
+    html, body {
       margin: 0;
       padding: 0;
       background: var(--bg);
@@ -28,13 +29,35 @@
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
       font-size: 13px;
       line-height: 1.4;
-      padding-bottom: 36px;
+      overscroll-behavior-y: contain;
+    }
+    body {
+      padding-bottom: 42px;
+    }
+    @keyframes cardRise {
+      from {
+        opacity: 0;
+        transform: translateY(10px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.3; transform: scale(0.75); }
+    }
+    @keyframes badgeBlink {
+      0%, 100% { border-color: #ffffff; }
+      50% { border-color: #555555; }
     }
     header {
       position: sticky;
       top: 0;
       z-index: 20;
-      background: #000000;
+      background: rgba(0, 0, 0, 0.94);
+      backdrop-filter: blur(4px);
       border-bottom: 2px solid var(--fg);
       padding: 12px 14px;
       display: flex;
@@ -46,11 +69,31 @@
       font-weight: 800;
       font-size: 14px;
       letter-spacing: 0.8px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border: 1.5px solid #ffffff;
+      background: #000000;
+      display: inline-block;
+      transition: background 0.2s ease, box-shadow 0.2s ease;
+    }
+    .status-dot.online {
+      background: #ffffff;
+      box-shadow: 0 0 8px rgba(255, 255, 255, 0.85);
+      animation: pulseDot 1.8s infinite ease-in-out;
     }
     .brand-sub {
       font-size: 11px;
       color: var(--muted);
       margin-top: 2px;
+      transition: color 0.2s ease;
+    }
+    .brand-sub.online {
+      color: #dddddd;
     }
     .btn {
       background: #000000;
@@ -63,9 +106,12 @@
       letter-spacing: 0.5px;
       cursor: pointer;
       text-transform: uppercase;
-      transition: background 0.1s, color 0.1s;
+      transition: background 0.14s ease, color 0.14s ease, transform 0.1s ease, border-color 0.14s ease;
     }
-    .btn:active, .btn.active {
+    .btn:active {
+      transform: scale(0.96);
+    }
+    .btn.active {
       background: #ffffff;
       color: #000000;
     }
@@ -76,6 +122,9 @@
     .btn-sm {
       padding: 6px 9px;
       font-size: 11px;
+    }
+    .btn-danger {
+      border-style: dashed;
     }
     .container {
       max-width: 540px;
@@ -89,7 +138,15 @@
       background: var(--card);
       border: 1.5px solid var(--fg);
       padding: 12px;
+      animation: cardRise 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+      transition: border-color 0.2s ease;
     }
+    .card:nth-child(1) { animation-delay: 0.02s; }
+    .card:nth-child(2) { animation-delay: 0.06s; }
+    .card:nth-child(3) { animation-delay: 0.10s; }
+    .card:nth-child(4) { animation-delay: 0.14s; }
+    .card:nth-child(5) { animation-delay: 0.18s; }
+
     .card-head {
       display: flex;
       align-items: center;
@@ -100,16 +157,22 @@
       font-weight: 800;
       letter-spacing: 0.7px;
       font-size: 12px;
+      gap: 8px;
     }
     .badge {
       border: 1px solid var(--fg);
       padding: 2px 6px;
       font-size: 10px;
       font-weight: 700;
+      white-space: nowrap;
+      transition: background 0.15s ease, color 0.15s ease;
     }
     .badge.inv {
       background: #ffffff;
       color: #000000;
+    }
+    .badge.saving {
+      animation: badgeBlink 0.7s infinite ease-in-out;
     }
 
     /* LIVE TELEMETRY & VU METER */
@@ -130,12 +193,13 @@
       border: 1.5px solid #ffffff;
       background: #000000;
       padding: 2px;
+      overflow: hidden;
     }
     .vu-fill {
       height: 100%;
       width: 0%;
       background: #ffffff;
-      transition: width 0.05s linear;
+      transition: width 0.045s linear;
     }
     .vu-peak {
       position: absolute;
@@ -144,6 +208,7 @@
       width: 2px;
       background: #ffffff;
       left: 0%;
+      transition: left 0.06s linear;
     }
     .tele-grid {
       display: grid;
@@ -192,10 +257,26 @@
       font-size: 12px;
       text-transform: uppercase;
       user-select: text;
+      transition: background 0.15s ease;
     }
     .txt-input:focus {
       outline: none;
       background: #141414;
+    }
+    .autosave-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 8px;
+      padding: 6px 8px;
+      border: 1px solid var(--line);
+      background: #000000;
+      font-size: 10px;
+      color: var(--muted);
+    }
+    .autosave-bar.pending {
+      border-color: #ffffff;
+      color: #ffffff;
     }
 
     /* IEM TUNING FREQUENCY RESPONSE GRAPH */
@@ -217,11 +298,11 @@
     #frCanvas {
       display: block;
       width: 100%;
-      height: 138px;
+      height: 144px;
     }
 
-    /* 5-BAND VERTICAL EQ */
-    .eq-grid {
+    /* 10-BAND VERTICAL EQ (2 BARIS x 5 KOLOM, ANTI-SCROLL SENTUHAN) */
+    .eq-grid-10 {
       display: grid;
       grid-template-columns: repeat(5, 1fr);
       gap: 6px;
@@ -232,25 +313,67 @@
       flex-direction: column;
       align-items: center;
       border: 1px solid var(--line);
-      padding: 8px 2px;
+      padding: 7px 2px;
       background: #000000;
+      touch-action: none;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .eq-col.dragging {
+      border-color: #ffffff;
+      background: #111111;
     }
     .eq-db {
-      font-size: 11px;
-      font-weight: 700;
+      font-size: 10px;
+      font-weight: 800;
       margin-bottom: 6px;
+      font-variant-numeric: tabular-nums;
     }
-    .eq-slider-wrap {
-      height: 132px;
+    .eq-vtrack {
+      position: relative;
+      width: 34px;
+      height: 112px;
       display: flex;
       align-items: center;
       justify-content: center;
+      touch-action: none;
+      cursor: ns-resize;
     }
-    .eq-vslider {
-      width: 124px;
-      height: 28px;
-      transform: rotate(-90deg);
-      margin: 0;
+    .eq-vrail {
+      position: relative;
+      width: 6px;
+      height: 104px;
+      background: #000000;
+      border: 1.5px solid #ffffff;
+    }
+    .eq-vzero {
+      position: absolute;
+      left: -5px;
+      right: -5px;
+      top: 50%;
+      height: 1px;
+      background: #666666;
+      pointer-events: none;
+    }
+    .eq-vfill {
+      position: absolute;
+      left: 0;
+      right: 0;
+      background: #ffffff;
+      pointer-events: none;
+    }
+    .eq-vthumb {
+      position: absolute;
+      left: 50%;
+      width: 22px;
+      height: 14px;
+      background: #ffffff;
+      border: 1.5px solid #000000;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      transition: transform 0.08s ease;
+    }
+    .eq-col.dragging .eq-vthumb {
+      transform: translate(-50%, -50%) scale(1.14);
     }
     .eq-freq {
       font-size: 10px;
@@ -286,19 +409,21 @@
       min-width: 64px;
       text-align: right;
       font-weight: 800;
+      font-variant-numeric: tabular-nums;
     }
     .seg-group {
       display: flex;
       gap: 4px;
     }
 
-    /* CUSTOM MONOCHROME RANGE INPUT */
+    /* CUSTOM MONOCHROME RANGE INPUT (LOCKED HORIZONTAL TOUCH) */
     input[type="range"] {
       -webkit-appearance: none;
       appearance: none;
       width: 100%;
       background: transparent;
       cursor: pointer;
+      touch-action: pan-y;
     }
     input[type="range"]::-webkit-slider-runnable-track {
       height: 6px;
@@ -313,13 +438,17 @@
       background: #ffffff;
       border: 1.5px solid #000000;
       margin-top: -9px;
+      transition: transform 0.1s ease;
+    }
+    input[type="range"]:active::-webkit-slider-thumb {
+      transform: scale(1.12);
     }
 
     .toast {
       position: fixed;
-      bottom: 12px;
+      bottom: 14px;
       left: 50%;
-      transform: translateX(-50%);
+      transform: translate(-50%, 8px);
       background: #ffffff;
       color: #000000;
       border: 2px solid #000000;
@@ -329,11 +458,12 @@
       z-index: 50;
       opacity: 0;
       pointer-events: none;
-      transition: opacity 0.15s;
+      transition: opacity 0.18s ease, transform 0.18s ease;
       white-space: nowrap;
     }
     .toast.show {
       opacity: 1;
+      transform: translate(-50%, 0);
     }
   </style>
 </head>
@@ -341,7 +471,10 @@
 
 <header>
   <div>
-    <div class="brand-title">KNIGHT DAC // RP2040</div>
+    <div class="brand-title">
+      <span class="status-dot" id="statusDot"></span>
+      <span>KNIGHT DAC // RP2040</span>
+    </div>
     <div class="brand-sub" id="subStatus">TERPUTUS • SIAP KONEK WEBUSB</div>
   </div>
   <button class="btn" id="btnConnect">HUBUNGKAN</button>
@@ -385,7 +518,7 @@
     </div>
   </div>
 
-  <!-- 2. PRESET FLASH & BACKUP -->
+  <!-- 2. PRESET FLASH, AUTO-SAVE & HAPUS -->
   <div class="card">
     <div class="card-head">
       <span>PRESET MEMORI FLASH</span>
@@ -402,28 +535,32 @@
       <input type="text" id="inpPresetName" class="txt-input" maxlength="9" placeholder="NAMA PRESET (MAX 9)" />
       <button class="btn btn-sm" id="btnRename">GANTI NAMA</button>
     </div>
+    <div class="autosave-bar" id="autoSaveBar">
+      <span>AUTO-SAVE FLASH (3 DETIK DIAM)</span>
+      <strong id="autoSaveStatus">TERSIMPAN</strong>
+    </div>
     <div class="row-flex">
-      <button class="btn" style="flex:1;" id="btnSaveFlash">SIMPAN KE FLASH PICO</button>
+      <button class="btn" style="flex:2;" id="btnSaveFlash">SIMPAN SEKARANG</button>
+      <button class="btn btn-danger" style="flex:1;" id="btnDeletePreset">HAPUS SLOT</button>
     </div>
     <div class="row-flex">
       <button class="btn btn-sm" style="flex:1;" id="btnExportJson">BACKUP JSON</button>
       <button class="btn btn-sm" style="flex:1;" id="btnImportJson">RESTORE JSON</button>
-      <button class="btn btn-sm" id="btnResetAll">RESET</button>
+      <button class="btn btn-sm" id="btnResetAll">RESET SEMUA</button>
       <input type="file" id="fileImport" accept=".json" style="display:none;" />
     </div>
   </div>
 
-  <!-- 3. IEM TUNING CURVE & 5-BAND EQUALIZER -->
+  <!-- 3. IEM TUNING CURVE & 10-BAND EQUALIZER -->
   <div class="card">
     <div class="card-head">
-      <span>5-BAND EQUALIZER // IEM CURVE</span>
+      <span>10-BAND EQUALIZER // IEM CURVE</span>
       <div class="seg-group">
         <button class="btn btn-sm" id="btnEqFlat">FLAT</button>
         <button class="btn btn-sm" id="btnEqToggle">OFF</button>
       </div>
     </div>
 
-    <!-- GRAFIK FREQUENCY RESPONSE ALA IEM (20Hz - 20kHz) -->
     <div class="fr-wrap">
       <div class="fr-meta">
         <span>KURVA TUNING IEM (20Hz–20kHz)</span>
@@ -432,33 +569,7 @@
       <canvas id="frCanvas"></canvas>
     </div>
 
-    <div class="eq-grid">
-      <div class="eq-col">
-        <div class="eq-db" id="eqVal0">0.0</div>
-        <div class="eq-slider-wrap"><input type="range" class="eq-vslider eq-band" data-band="0" min="-12" max="12" step="0.5" value="0" /></div>
-        <div class="eq-freq">60Hz</div>
-      </div>
-      <div class="eq-col">
-        <div class="eq-db" id="eqVal1">0.0</div>
-        <div class="eq-slider-wrap"><input type="range" class="eq-vslider eq-band" data-band="1" min="-12" max="12" step="0.5" value="0" /></div>
-        <div class="eq-freq">230Hz</div>
-      </div>
-      <div class="eq-col">
-        <div class="eq-db" id="eqVal2">0.0</div>
-        <div class="eq-slider-wrap"><input type="range" class="eq-vslider eq-band" data-band="2" min="-12" max="12" step="0.5" value="0" /></div>
-        <div class="eq-freq">910Hz</div>
-      </div>
-      <div class="eq-col">
-        <div class="eq-db" id="eqVal3">0.0</div>
-        <div class="eq-slider-wrap"><input type="range" class="eq-vslider eq-band" data-band="3" min="-12" max="12" step="0.5" value="0" /></div>
-        <div class="eq-freq">3.6k</div>
-      </div>
-      <div class="eq-col">
-        <div class="eq-db" id="eqVal4">0.0</div>
-        <div class="eq-slider-wrap"><input type="range" class="eq-vslider eq-band" data-band="4" min="-12" max="12" step="0.5" value="0" /></div>
-        <div class="eq-freq">14k</div>
-      </div>
-    </div>
+    <div class="eq-grid-10" id="eqGrid10"></div>
   </div>
 
   <!-- 4. DSP ENGINE -->
@@ -628,6 +739,9 @@
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
 
+  const EQ_CENTERS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+  const EQ_LABELS  = ['31Hz', '62Hz', '125Hz', '250Hz', '500Hz', '1kHz', '2kHz', '4kHz', '8kHz', '16kHz'];
+
   let device = null;
   let ifaceNum = 0;
   let epIn = 0;
@@ -636,14 +750,21 @@
   let vuTimer = null;
   let rxLineBuf = '';
   let lastUserTxMs = 0;
+  let readErrStreak = 0;
 
   let webPeakL = 0, webPeakR = 0, webPeakHoldT = 0;
 
+  // Timer Auto-Save Debounce (3.0 detik setelah berhenti mengotak-atik)
+  const AUTO_SAVE_DELAY_MS = 3000;
+  let autoSaveTimer = null;
+  let autoSaveTickTimer = null;
+  let autoSaveDeadline = 0;
+
   let state = {
-    cpu: 240, sr: 48000, out: 0, test: 0, preset: 0,
+    cpu: 240, sr: 48000, out: 0, test: 0, preset: 0, dirty: 0,
     names: ['P1:FLAT', 'P2:BASS', 'P3:VOCAL', 'P4:GAMING', 'P5:CUSTOM'],
     vuEn: 1, vuSens: 100, bootMs: 1500, scr: 0, bri: 80, rot: 0,
-    byp: 0, eqEn: 0, eq: [0, 0, 0, 0, 0],
+    byp: 0, eqEn: 0, eq: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     preEn: 0, pre: 0, balEn: 0, bal: 0,
     cfEn: 0, cf: 35, ngtEn: 0, ngt: 50,
     limEn: 1, limM: 1, limTh: -10, fadeEn: 1, fadeMs: 40
@@ -659,6 +780,72 @@
     t.classList.add('show');
     clearTimeout(t._tm);
     t._tm = setTimeout(() => t.classList.remove('show'), 1800);
+  }
+
+  function setConnectionUi(connected) {
+    const btn = $('btnConnect');
+    const sub = $('subStatus');
+    const dot = $('statusDot');
+    if (connected) {
+      btn.textContent = 'PUTUSKAN';
+      btn.classList.add('active');
+      sub.textContent = 'TERHUBUNG • KNIGHT-PCM 5102A PICO';
+      sub.classList.add('online');
+      dot.classList.add('online');
+    } else {
+      btn.textContent = 'HUBUNGKAN';
+      btn.classList.remove('active');
+      sub.textContent = 'TERPUTUS • SIAP KONEK WEBUSB';
+      sub.classList.remove('online');
+      dot.classList.remove('online');
+      $('badgeStream').textContent = 'OFFLINE';
+      $('badgeStream').classList.remove('inv');
+    }
+  }
+
+  // ==========================================================================
+  // AUTO-SAVE DEBOUNCE (RESET ULANG SAAT DIOTAK-ATIK LAGI)
+  // ==========================================================================
+  function resetAutoSaveCountdown() {
+    clearTimeout(autoSaveTimer);
+    clearInterval(autoSaveTickTimer);
+
+    const bar = $('autoSaveBar');
+    const st  = $('autoSaveStatus');
+    if (!device || !device.opened) {
+      bar.classList.remove('pending');
+      st.textContent = 'OFFLINE';
+      return;
+    }
+
+    autoSaveDeadline = Date.now() + AUTO_SAVE_DELAY_MS;
+    bar.classList.add('pending');
+    st.textContent = 'MENUNGGU 3.0s...';
+
+    autoSaveTickTimer = setInterval(() => {
+      const rem = Math.max(0, autoSaveDeadline - Date.now());
+      if (rem > 0) {
+        st.textContent = `SIMPAN ${(rem / 1000).toFixed(1)}s...`;
+      } else {
+        clearInterval(autoSaveTickTimer);
+      }
+    }, 150);
+
+    autoSaveTimer = setTimeout(() => {
+      clearInterval(autoSaveTickTimer);
+      if (device && device.opened) {
+        sendCmd(`SAVE ${state.preset + 1}`);
+        bar.classList.remove('pending');
+        st.textContent = 'TERSIMPAN OTOMATIS';
+      }
+    }, AUTO_SAVE_DELAY_MS);
+  }
+
+  function markSavedImmediately(label = 'TERSIMPAN') {
+    clearTimeout(autoSaveTimer);
+    clearInterval(autoSaveTickTimer);
+    $('autoSaveBar').classList.remove('pending');
+    $('autoSaveStatus').textContent = label;
   }
 
   let cmdQueue = Promise.resolve();
@@ -691,10 +878,116 @@
   }
 
   // ==========================================================================
-  // GRAFIK FREQUENCY RESPONSE ALA IEM (20 Hz - 20 kHz, BIQUAD EXACT MATCH)
+  // BANGUN 10-BAND SLIDER VERTIKAL ANTI-SCROLL (POINTER EVENTS + TOUCH LOCK)
   // ==========================================================================
-  const EQ_CENTERS = [60, 230, 910, 3600, 14000];
+  const sendEqThrottled = throttle(() => {
+    const vals = state.eq.map((v) => ((v || 0) / 10).toFixed(1)).join(' ');
+    sendCmd(`EQ ${vals}`);
+  }, 45);
 
+  function updateEqVisual(b, db) {
+    const col = document.querySelector(`.eq-col[data-band="${b}"]`);
+    if (!col) return;
+    const clamped = Math.max(-12, Math.min(12, db));
+    const norm = (clamped + 12) / 24; // 0 (bawah -12dB) .. 1 (atas +12dB)
+    const topPct = (1 - norm) * 100;
+
+    $('eqVal' + b).textContent = fmtDb(clamped);
+    const thumb = col.querySelector('.eq-vthumb');
+    const fill  = col.querySelector('.eq-vfill');
+    thumb.style.top = `${topPct}%`;
+
+    if (clamped >= 0) {
+      fill.style.top = `${topPct}%`;
+      fill.style.height = `${50 - topPct}%`;
+    } else {
+      fill.style.top = '50%';
+      fill.style.height = `${topPct - 50}%`;
+    }
+  }
+
+  function buildEq10Grid() {
+    const grid = $('eqGrid10');
+    grid.innerHTML = '';
+    for (let b = 0; b < 10; b++) {
+      const col = document.createElement('div');
+      col.className = 'eq-col';
+      col.dataset.band = String(b);
+      col.innerHTML = `
+        <div class="eq-db" id="eqVal${b}">0.0</div>
+        <div class="eq-vtrack">
+          <div class="eq-vrail">
+            <div class="eq-vzero"></div>
+            <div class="eq-vfill"></div>
+            <div class="eq-vthumb" style="top:50%;"></div>
+          </div>
+        </div>
+        <div class="eq-freq">${EQ_LABELS[b]}</div>
+      `;
+
+      const track = col.querySelector('.eq-vtrack');
+      let dragging = false;
+
+      const applyFromClientY = (clientY) => {
+        const rect = track.getBoundingClientRect();
+        const pad = 6;
+        const usableH = Math.max(20, rect.height - pad * 2);
+        const relY = Math.max(0, Math.min(usableH, clientY - (rect.top + pad)));
+        const norm = 1 - (relY / usableH); // 1 atas (+12), 0 bawah (-12)
+        const rawDb = -12 + norm * 24;
+        const stepDb = Math.round(rawDb * 2) / 2;
+
+        if (state.eq[b] !== Math.round(stepDb * 10) || !state.eqEn) {
+          state.eq[b] = Math.round(stepDb * 10);
+          state.eqEn = 1;
+          setToggle($('btnEqToggle'), true);
+          updateEqVisual(b, stepDb);
+          drawIemCurve();
+          sendEqThrottled();
+          resetAutoSaveCountdown();
+        }
+      };
+
+      track.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        dragging = true;
+        col.classList.add('dragging');
+        track.setPointerCapture(e.pointerId);
+        applyFromClientY(e.clientY);
+      });
+
+      track.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        e.preventDefault();
+        applyFromClientY(e.clientY);
+      });
+
+      const stopDrag = (e) => {
+        if (!dragging) return;
+        dragging = false;
+        col.classList.remove('dragging');
+        try { track.releasePointerCapture(e.pointerId); } catch (_) {}
+      };
+      track.addEventListener('pointerup', stopDrag);
+      track.addEventListener('pointercancel', stopDrag);
+
+      // Ketuk ganda pada label dB untuk mengembalikan band tersebut ke 0.0 dB
+      col.querySelector('.eq-db').addEventListener('dblclick', () => {
+        state.eq[b] = 0;
+        updateEqVisual(b, 0);
+        drawIemCurve();
+        sendEqThrottled();
+        resetAutoSaveCountdown();
+      });
+
+      grid.appendChild(col);
+      updateEqVisual(b, 0);
+    }
+  }
+
+  // ==========================================================================
+  // GRAFIK FREQUENCY RESPONSE ALA IEM (20 Hz - 20 kHz, 10-BAND BIQUAD MATCH)
+  // ==========================================================================
   function calcBiquadMagDb(freq, f0, q, gainDb, fs) {
     if (Math.abs(gainDb) < 0.05) return 0;
     if (f0 > fs * 0.45) f0 = fs * 0.45;
@@ -728,11 +1021,14 @@
 
   function detectIemSignature(gainsDb, eqActive) {
     if (!eqActive || gainsDb.every((g) => Math.abs(g) < 0.3)) return 'TARGET: FLAT';
-    const [b60, b230, b910, b3k6, b14k] = gainsDb;
-    if (b60 >= 3 && b14k >= 3 && b910 <= 0) return 'CURVE: V-SHAPE';
-    if (b60 >= 3 && b230 >= 1.5 && b3k6 <= 1) return 'CURVE: BASSHEAD / WARM';
-    if (b910 >= 2 && b3k6 >= 2 && b60 <= 0) return 'CURVE: VOCAL FORWARD';
-    if (b3k6 >= 3 && b14k >= 3 && b60 <= 0) return 'CURVE: BRIGHT / DETAIL';
+    const subBass = (gainsDb[0] + gainsDb[1]) / 2;
+    const mid     = (gainsDb[4] + gainsDb[5]) / 2;
+    const pinna   = (gainsDb[6] + gainsDb[7]) / 2;
+    const air     = (gainsDb[8] + gainsDb[9]) / 2;
+    if (subBass >= 3 && air >= 3 && mid <= 0) return 'CURVE: V-SHAPE';
+    if (subBass >= 3 && gainsDb[2] >= 1.5 && pinna <= 1) return 'CURVE: BASSHEAD / WARM';
+    if (pinna >= 2.5 && mid >= 1.5 && subBass <= 0) return 'CURVE: VOCAL FORWARD';
+    if (pinna >= 3 && air >= 3 && subBass <= 0) return 'CURVE: BRIGHT / DETAIL';
     return 'CURVE: CUSTOM IEM';
   }
 
@@ -741,7 +1037,7 @@
     if (!canvas) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const cssW = canvas.clientWidth || 300;
-    const cssH = canvas.clientHeight || 138;
+    const cssH = canvas.clientHeight || 144;
     if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
       canvas.width = Math.round(cssW * dpr);
       canvas.height = Math.round(cssH * dpr);
@@ -771,7 +1067,6 @@
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, cssW, cssH);
 
-    // Label zona frekuensi IEM di bagian atas
     const zones = [
       { f: 35, txt: 'SUB' },
       { f: 130, txt: 'BASS' },
@@ -786,7 +1081,6 @@
       ctx.fillText(z.txt, freqToX(z.f), 9);
     }
 
-    // Garis kisi dB horizontal (-12, -6, 0, +6, +12)
     const dbTicks = [12, 6, 0, -6, -12];
     ctx.font = '700 8px monospace';
     ctx.textAlign = 'right';
@@ -809,7 +1103,6 @@
       ctx.fillText((d > 0 ? '+' : '') + d, padL - 4, y + 3);
     }
 
-    // Garis kisi frekuensi logaritmik khas grafik IEM
     const freqTicks = [
       { f: 20, lbl: '20' },
       { f: 50, lbl: '50' },
@@ -835,30 +1128,28 @@
       ctx.fillText(t.lbl, x, padT + plotH + 11);
     }
 
-    // Bingkai kotak plot
     ctx.strokeStyle = '#333333';
     ctx.strokeRect(padL + 0.5, padT + 0.5, plotW, plotH);
 
-    const gainsDb = state.eq.map((v) => (v || 0) / 10);
+    const gainsDb = Array.from({ length: 10 }, (_, i) => (state.eq[i] || 0) / 10);
     const eqActive = !!state.eqEn;
     $('frProfileTag').textContent = detectIemSignature(gainsDb, eqActive);
 
     const fs = state.sr || 48000;
-    const steps = 140;
+    const steps = 160;
     const pts = [];
     for (let i = 0; i <= steps; i++) {
       const ratio = i / steps;
       const f = Math.pow(10, logMin + ratio * logSpan);
       let totalDb = 0;
       if (eqActive) {
-        for (let b = 0; b < 5; b++) {
-          totalDb += calcBiquadMagDb(f, EQ_CENTERS[b], 1.41, gainsDb[b], fs);
+        for (let b = 0; b < 10; b++) {
+          totalDb += calcBiquadMagDb(f, EQ_CENTERS[b], 1.414, gainsDb[b], fs);
         }
       }
       pts.push({ x: freqToX(f), y: dbToY(totalDb) });
     }
 
-    // Area arsir tipis antara kurva dan garis 0 dB
     const zeroY = dbToY(0);
     ctx.beginPath();
     ctx.moveTo(pts[0].x, zeroY);
@@ -868,7 +1159,6 @@
     ctx.fillStyle = eqActive ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.04)';
     ctx.fill();
 
-    // Garis kurva utama Frequency Response
     ctx.beginPath();
     for (let i = 0; i < pts.length; i++) {
       if (i === 0) ctx.moveTo(pts[i].x, pts[i].y);
@@ -880,23 +1170,22 @@
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Titik simpul pada 5 frekuensi pusat EQ
-    for (let b = 0; b < 5; b++) {
+    for (let b = 0; b < 10; b++) {
       const f = EQ_CENTERS[b];
       let totalDb = 0;
       if (eqActive) {
-        for (let k = 0; k < 5; k++) {
-          totalDb += calcBiquadMagDb(f, EQ_CENTERS[k], 1.41, gainsDb[k], fs);
+        for (let k = 0; k < 10; k++) {
+          totalDb += calcBiquadMagDb(f, EQ_CENTERS[k], 1.414, gainsDb[k], fs);
         }
       }
       const nx = freqToX(f);
       const ny = dbToY(totalDb);
       ctx.beginPath();
-      ctx.arc(nx, ny, 3.2, 0, Math.PI * 2);
+      ctx.arc(nx, ny, 2.8, 0, Math.PI * 2);
       ctx.fillStyle = eqActive ? '#ffffff' : '#000000';
       ctx.fill();
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.2;
+      ctx.lineWidth = 1.1;
       ctx.stroke();
     }
   }
@@ -904,26 +1193,19 @@
   window.addEventListener('resize', drawIemCurve);
 
   // ==========================================================================
-  // KONEKSI WEBUSB
+  // KONEKSI WEBUSB & AUTO-RECONNECT
   // ==========================================================================
-  async function connectUsb() {
-    if (device && device.opened) {
-      await disconnectUsb();
-      return;
-    }
-    if (!('usb' in navigator)) {
-      showToast('BROWSER TIDAK MENDUKUNG WEBUSB');
-      return;
-    }
+  async function openTargetDevice(targetDev, silent = false) {
     try {
-      device = await navigator.usb.requestDevice({ filters: [{ vendorId: 0x2E8A }] });
-      await device.open();
-      if (device.configuration === null) {
-        await device.selectConfiguration(1);
+      if (!targetDev.opened) {
+        await targetDev.open();
+      }
+      if (targetDev.configuration === null) {
+        await targetDev.selectConfiguration(1);
       }
 
       let found = false;
-      for (const iface of device.configuration.interfaces) {
+      for (const iface of targetDev.configuration.interfaces) {
         const alt = iface.alternates[0];
         if (alt.interfaceClass === 0xFF) {
           ifaceNum = iface.interfaceNumber;
@@ -937,8 +1219,8 @@
       }
       if (!found) throw new Error('Interface WebUSB tidak ditemukan');
 
-      await device.claimInterface(ifaceNum);
-      await device.controlTransferOut({
+      await targetDev.claimInterface(ifaceNum);
+      await targetDev.controlTransferOut({
         requestType: 'vendor',
         recipient: 'interface',
         request: 0x22,
@@ -946,28 +1228,52 @@
         index: ifaceNum
       });
 
-      $('btnConnect').textContent = 'PUTUSKAN';
-      $('btnConnect').classList.add('active');
-      $('subStatus').textContent = 'TERHUBUNG • KNIGHT-PCM 5102A PICO';
-      showToast('TERHUBUNG KE KNIGHT DAC');
+      device = targetDev;
+      readErrStreak = 0;
+      setConnectionUi(true);
+      markSavedImmediately('TERHUBUNG');
+      if (!silent) showToast('TERHUBUNG KE KNIGHT DAC');
 
       rxActive = true;
       readLoop();
       sendCmd('GET_STATE');
+      clearInterval(vuTimer);
       vuTimer = setInterval(() => {
-        if (Date.now() - lastUserTxMs > 120) {
+        if (device && device.opened && Date.now() - lastUserTxMs > 120) {
           sendCmd('GET_VU', true);
         }
       }, 75);
     } catch (err) {
-      showToast('GAGAL: ' + (err.message || 'DIBATALKAN'));
+      if (!silent) {
+        showToast('GAGAL: ' + (err.message || 'DIBATALKAN'));
+      }
       device = null;
+      setConnectionUi(false);
     }
   }
 
-  async function disconnectUsb() {
+  async function connectUsb() {
+    if (device && device.opened) {
+      await disconnectUsb();
+      return;
+    }
+    if (!('usb' in navigator)) {
+      showToast('BROWSER TIDAK MENDUKUNG WEBUSB');
+      return;
+    }
+    try {
+      const picked = await navigator.usb.requestDevice({ filters: [{ vendorId: 0x2E8A }] });
+      await openTargetDevice(picked, false);
+    } catch (err) {
+      showToast('GAGAL: ' + (err.message || 'DIBATALKAN'));
+    }
+  }
+
+  async function disconnectUsb(silent = false) {
     rxActive = false;
     clearInterval(vuTimer);
+    clearTimeout(autoSaveTimer);
+    clearInterval(autoSaveTickTimer);
     try {
       if (device && device.opened) {
         await device.releaseInterface(ifaceNum);
@@ -975,21 +1281,40 @@
       }
     } catch (_) {}
     device = null;
-    $('btnConnect').textContent = 'HUBUNGKAN';
-    $('btnConnect').classList.remove('active');
-    $('subStatus').textContent = 'TERPUTUS • SIAP KONEK WEBUSB';
-    $('badgeStream').textContent = 'OFFLINE';
-    showToast('KONEKSI DIPUTUS');
+    setConnectionUi(false);
+    if (!silent) showToast('KONEKSI DIPUTUS');
   }
 
+  navigator.usb?.addEventListener('connect', async (ev) => {
+    if (!device && ev.device?.vendorId === 0x2E8A) {
+      await openTargetDevice(ev.device, true);
+    }
+  });
+
   navigator.usb?.addEventListener('disconnect', (ev) => {
-    if (device && ev.device === device) disconnectUsb();
+    if (device && ev.device === device) {
+      disconnectUsb(true);
+    }
+  });
+
+  // Hubungkan otomatis jika perangkat Pico sudah pernah diberi izin sebelumnya
+  window.addEventListener('load', async () => {
+    if ('usb' in navigator) {
+      try {
+        const paired = await navigator.usb.getDevices();
+        const pico = paired.find((d) => d.vendorId === 0x2E8A);
+        if (pico) {
+          await openTargetDevice(pico, true);
+        }
+      } catch (_) {}
+    }
   });
 
   async function readLoop() {
     while (rxActive && device && device.opened) {
       try {
         const res = await device.transferIn(epIn, 256);
+        readErrStreak = 0;
         if (res.data && res.data.byteLength > 0) {
           rxLineBuf += dec.decode(res.data);
           let nl;
@@ -1000,8 +1325,12 @@
           }
         }
       } catch (e) {
-        if (rxActive) disconnectUsb();
-        break;
+        readErrStreak++;
+        if (!rxActive || !device || !device.opened || readErrStreak > 8) {
+          if (rxActive) disconnectUsb(true);
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 80));
       }
     }
   }
@@ -1012,8 +1341,19 @@
       const msg = JSON.parse(line);
       if (msg.t === 'state') {
         state = msg;
+        if (!Array.isArray(state.eq) || state.eq.length < 10) {
+          const padded = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+          if (Array.isArray(state.eq)) {
+            state.eq.forEach((v, idx) => { if (idx < 10) padded[idx] = v; });
+          }
+          state.eq = padded;
+        }
+        setConnectionUi(true);
         syncUiFromState();
       } else if (msg.t === 'vu') {
+        if (device && device.opened) {
+          setConnectionUi(true);
+        }
         updateTelemetry(msg);
       }
     } catch (_) {}
@@ -1076,11 +1416,10 @@
     });
 
     setToggle($('btnEqToggle'), state.eqEn);
-    document.querySelectorAll('.eq-band').forEach((s, i) => {
+    for (let i = 0; i < 10; i++) {
       const db = (state.eq[i] || 0) / 10;
-      s.value = db;
-      $('eqVal' + i).textContent = fmtDb(db);
-    });
+      updateEqVisual(i, db);
+    }
     drawIemCurve();
 
     setToggle($('btnBypass'), state.byp, 'BYPASS: ON', 'BYPASS: OFF');
@@ -1149,7 +1488,8 @@
     btn.onclick = () => {
       const idx = parseInt(btn.dataset.slot, 10);
       sendCmd('P' + (idx + 1));
-      setTimeout(() => sendCmd('GET_STATE'), 40);
+      setTimeout(() => sendCmd('GET_STATE'), 45);
+      markSavedImmediately('DIMUAT');
       showToast('MEMUAT ' + (state.names[idx] || 'P' + (idx + 1)));
     };
   });
@@ -1159,18 +1499,29 @@
     if (!raw) return;
     const slot = state.preset + 1;
     sendCmd(`NAME ${slot} ${raw}`);
-    setTimeout(() => sendCmd('GET_STATE'), 40);
+    setTimeout(() => sendCmd('GET_STATE'), 45);
+    resetAutoSaveCountdown();
     showToast(`NAMA SLOT ${slot} DIPERBARUI`);
   };
 
   $('btnSaveFlash').onclick = () => {
     sendCmd(`SAVE ${state.preset + 1}`);
+    markSavedImmediately('TERSIMPAN');
     showToast(`TERSIMPAN KE FLASH SLOT ${state.preset + 1}`);
+  };
+
+  $('btnDeletePreset').onclick = () => {
+    const slot = state.preset + 1;
+    sendCmd(`DEL ${slot}`);
+    setTimeout(() => sendCmd('GET_STATE'), 60);
+    markSavedImmediately('DIHAPUS KE DEFAULT');
+    showToast(`SLOT ${slot} DIHAPUS KE DEFAULT`);
   };
 
   $('btnResetAll').onclick = () => {
     sendCmd('RESET');
-    setTimeout(() => sendCmd('GET_STATE'), 60);
+    setTimeout(() => sendCmd('GET_STATE'), 70);
+    markSavedImmediately('SEMUA DIRESET');
     showToast('SEMUA PRESET DIRESET');
   };
 
@@ -1178,7 +1529,7 @@
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'knight-dac-backup.json';
+    a.download = 'knight-dac-10band-backup.json';
     a.click();
     showToast('BACKUP JSON DIUNDUH');
   };
@@ -1190,6 +1541,11 @@
     try {
       const data = JSON.parse(await file.text());
       state = { ...state, ...data };
+      if (!Array.isArray(state.eq) || state.eq.length < 10) {
+        const padded = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        if (Array.isArray(state.eq)) state.eq.forEach((v, i) => { if (i < 10) padded[i] = v; });
+        state.eq = padded;
+      }
       syncUiFromState();
       if (data.names) {
         data.names.forEach((nm, idx) => sendCmd(`NAME ${idx + 1} ${nm}`));
@@ -1217,6 +1573,7 @@
       sendCmd(`SCR ${scrKeys[state.scr] || 'NORMAL'}`);
       sendCmd(`BRI ${state.bri}`);
       sendCmd(`ROT ${state.rot ? 180 : 0}`);
+      resetAutoSaveCountdown();
       showToast('RESTORE JSON DITERAPKAN');
     } catch (_) {
       showToast('FILE JSON TIDAK VALID');
@@ -1224,38 +1581,21 @@
     e.target.value = '';
   };
 
-  // EQ HANDLERS
-  const sendEqThrottled = throttle(() => {
-    const vals = state.eq.map((v) => (v / 10).toFixed(1)).join(' ');
-    sendCmd(`EQ ${vals}`);
-  }, 45);
-
-  document.querySelectorAll('.eq-band').forEach((sld) => {
-    sld.oninput = () => {
-      const b = parseInt(sld.dataset.band, 10);
-      const db = parseFloat(sld.value);
-      state.eq[b] = Math.round(db * 10);
-      state.eqEn = 1;
-      $('eqVal' + b).textContent = fmtDb(db);
-      setToggle($('btnEqToggle'), true);
-      drawIemCurve();
-      sendEqThrottled();
-    };
-  });
-
   $('btnEqToggle').onclick = () => {
     state.eqEn = state.eqEn ? 0 : 1;
     setToggle($('btnEqToggle'), state.eqEn);
     drawIemCurve();
     sendCmd(`EQ ${state.eqEn ? 'ON' : 'OFF'}`);
+    resetAutoSaveCountdown();
   };
 
   $('btnEqFlat').onclick = () => {
-    state.eq = [0, 0, 0, 0, 0];
+    state.eq = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     state.eqEn = 0;
     syncUiFromState();
     sendCmd('EQ FLAT');
-    showToast('EQ FLAT');
+    resetAutoSaveCountdown();
+    showToast('10-BAND EQ FLAT');
   };
 
   // DSP HANDLERS
@@ -1263,6 +1603,7 @@
     state.byp = state.byp ? 0 : 1;
     setToggle($('btnBypass'), state.byp, 'BYPASS: ON', 'BYPASS: OFF');
     sendCmd(`BYP ${state.byp ? 'ON' : 'OFF'}`);
+    resetAutoSaveCountdown();
   };
 
   const sendPre = throttle((db) => sendCmd(`PRE ${db.toFixed(1)}`), 45);
@@ -1273,11 +1614,13 @@
     $('valPre').textContent = fmtDb(db) + ' dB';
     setToggle($('btnPreEn'), state.preEn);
     sendPre(db);
+    resetAutoSaveCountdown();
   };
   $('btnPreEn').onclick = () => {
     state.preEn = state.preEn ? 0 : 1;
     setToggle($('btnPreEn'), state.preEn);
     sendCmd(`PRE ${state.preEn ? 'ON' : 'OFF'}`);
+    resetAutoSaveCountdown();
   };
 
   const sendBal = throttle((db) => sendCmd(`BAL ${db.toFixed(1)}`), 45);
@@ -1288,11 +1631,13 @@
     $('valBal').textContent = fmtDb(db) + ' dB';
     setToggle($('btnBalEn'), state.balEn);
     sendBal(db);
+    resetAutoSaveCountdown();
   };
   $('btnBalEn').onclick = () => {
     state.balEn = state.balEn ? 0 : 1;
     setToggle($('btnBalEn'), state.balEn);
     sendCmd(`BAL ${state.balEn ? 'ON' : 'OFF'}`);
+    resetAutoSaveCountdown();
   };
 
   const sendCf = throttle((v) => sendCmd(`CF ${v}`), 45);
@@ -1303,11 +1648,13 @@
     $('valCf').textContent = v + '%';
     setToggle($('btnCfEn'), true);
     sendCf(v);
+    resetAutoSaveCountdown();
   };
   $('btnCfEn').onclick = () => {
     state.cfEn = state.cfEn ? 0 : 1;
     setToggle($('btnCfEn'), state.cfEn);
     sendCmd(`CF ${state.cfEn ? 'ON' : 'OFF'}`);
+    resetAutoSaveCountdown();
   };
 
   const sendNight = throttle((v) => sendCmd(`NIGHT ${v}`), 45);
@@ -1318,11 +1665,13 @@
     $('valNight').textContent = v + '%';
     setToggle($('btnNightEn'), true);
     sendNight(v);
+    resetAutoSaveCountdown();
   };
   $('btnNightEn').onclick = () => {
     state.ngtEn = state.ngtEn ? 0 : 1;
     setToggle($('btnNightEn'), state.ngtEn);
     sendCmd(`NIGHT ${state.ngtEn ? 'ON' : 'OFF'}`);
+    resetAutoSaveCountdown();
   };
 
   document.querySelectorAll('.lim-mode').forEach((btn) => {
@@ -1332,6 +1681,7 @@
       state.limM = m === 'HARD' ? 2 : (m === 'SOFT' ? 1 : 0);
       document.querySelectorAll('.lim-mode').forEach((b) => b.classList.toggle('active', b === btn));
       sendCmd(`LIM ${m}`);
+      resetAutoSaveCountdown();
     };
   });
 
@@ -1341,6 +1691,7 @@
     state.limTh = Math.round(db * 10);
     $('valLimTh').textContent = fmtDb(db) + ' dB';
     sendLimTh(db);
+    resetAutoSaveCountdown();
   };
 
   const sendFade = throttle((ms) => sendCmd(`FADE ${ms}`), 45);
@@ -1351,11 +1702,13 @@
     $('valFade').textContent = ms + ' ms';
     setToggle($('btnFadeEn'), true);
     sendFade(ms);
+    resetAutoSaveCountdown();
   };
   $('btnFadeEn').onclick = () => {
     state.fadeEn = state.fadeEn ? 0 : 1;
     setToggle($('btnFadeEn'), state.fadeEn);
     sendCmd(`FADE ${state.fadeEn ? 'ON' : 'OFF'}`);
+    resetAutoSaveCountdown();
   };
 
   // HARDWARE & OLED HANDLERS
@@ -1365,6 +1718,7 @@
       state.out = out === 'PWM' ? 1 : 0;
       document.querySelectorAll('.out-mode').forEach((b) => b.classList.toggle('active', b === btn));
       sendCmd(`OUT ${out}`);
+      resetAutoSaveCountdown();
     };
   });
 
@@ -1378,6 +1732,7 @@
     state.vuEn = state.vuEn ? 0 : 1;
     setToggle($('btnVuEn'), state.vuEn);
     sendCmd(`VU ${state.vuEn ? 'ON' : 'OFF'}`);
+    resetAutoSaveCountdown();
   };
 
   const sendVuSens = throttle((s) => sendCmd(`VUSENS ${s}`), 45);
@@ -1386,6 +1741,7 @@
     state.vuSens = s;
     $('valVuSens').textContent = s + '%';
     sendVuSens(s);
+    resetAutoSaveCountdown();
   };
 
   document.querySelectorAll('.boot-ms').forEach((btn) => {
@@ -1394,6 +1750,7 @@
       state.bootMs = ms;
       document.querySelectorAll('.boot-ms').forEach((b) => b.classList.toggle('active', b === btn));
       sendCmd(`BOOTMS ${ms}`);
+      resetAutoSaveCountdown();
       showToast(ms === 0 ? 'LOGO BOOT DIMATIKAN' : `LOGO BOOT ${(ms / 1000).toFixed(1)} DETIK`);
     };
   });
@@ -1405,6 +1762,7 @@
       state.scr = idxMap[scr] ?? 0;
       document.querySelectorAll('.scr-mode').forEach((b) => b.classList.toggle('active', b === btn));
       sendCmd(`SCR ${scr}`);
+      resetAutoSaveCountdown();
     };
   });
 
@@ -1419,6 +1777,7 @@
     state.bri = b;
     $('valBri').textContent = b + '%';
     sendBri(b);
+    resetAutoSaveCountdown();
   };
 
   document.querySelectorAll('.rot-mode').forEach((btn) => {
@@ -1427,9 +1786,11 @@
       state.rot = rot === 180 ? 1 : 0;
       document.querySelectorAll('.rot-mode').forEach((b) => b.classList.toggle('active', b === btn));
       sendCmd(`ROT ${rot}`);
+      resetAutoSaveCountdown();
     };
   });
 
+  buildEq10Grid();
   syncUiFromState();
 })();
 </script>
