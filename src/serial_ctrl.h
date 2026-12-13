@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <ctype.h>
 #include "config.h"
+#include "usb_audio_hid.h"
 #include "flash_storage.h"
 #include "ui_display.h"
 
@@ -14,23 +15,41 @@ public:
   }
 
   void poll(DisplayUi& ui) {
+    // 1. Jalur Cadangan: USB Serial CDC (Serial USB Terminal)
     while (Serial.available() > 0) {
       char c = (char)Serial.read();
       if (c == '\r' || c == '\n') {
-        if (_len > 0) {
-          _buf[_len] = '\0';
-          processLine(_buf, ui);
-          _len = 0;
+        if (_cdcLen > 0) {
+          _cdcBuf[_cdcLen] = '\0';
+          processLine(_cdcBuf, ui, Serial, false);
+          _cdcLen = 0;
         }
-      } else if (_len < sizeof(_buf) - 1) {
-        _buf[_len++] = c;
+      } else if (_cdcLen < sizeof(_cdcBuf) - 1) {
+        _cdcBuf[_cdcLen++] = c;
+      }
+    }
+
+    // 2. Jalur Utama Aplikasi: WebUSB Vendor Interface (Chrome PWA)
+    while (g_usbWeb.available() > 0) {
+      char c = (char)g_usbWeb.read();
+      if (c == '\r' || c == '\n') {
+        if (_webLen > 0) {
+          _webBuf[_webLen] = '\0';
+          processLine(_webBuf, ui, g_usbWeb, true);
+          _webLen = 0;
+        }
+      } else if (_webLen < sizeof(_webBuf) - 1) {
+        _webBuf[_webLen++] = c;
       }
     }
   }
 
 private:
-  char   _buf[96];
-  size_t _len = 0;
+  char   _cdcBuf[128];
+  size_t _cdcLen = 0;
+
+  char   _webBuf[160];
+  size_t _webLen = 0;
 
   static int16_t clamp16(int32_t v, int16_t mn, int16_t mx) {
     if (v < mn) return mn;
@@ -45,7 +64,6 @@ private:
     }
   }
 
-  // Mengubah teks dB seperti "-4.5" atau "5,5" menjadi satuan 0.1 dB (-45 / 55)
   static int16_t parseDb01(const char* s) {
     if (!s) return 0;
     while (*s == ' ' || *s == '\t') s++;
@@ -72,12 +90,23 @@ private:
     return (strcmp(s, "ON") == 0 || strcmp(s, "1") == 0 || strcmp(s, "TRUE") == 0);
   }
 
-  void processLine(char* line, DisplayUi& ui) {
+  void sendLine(Stream& io, bool isWeb, const char* msg) {
+    io.print(msg);
+    io.print('\n');
+    if (isWeb) g_usbWeb.flush();
+  }
+
+  void processLine(char* line, DisplayUi& ui, Stream& io, bool isWeb) {
+    // Simpan salinan mentah sebelum di-uppercase untuk perintah NAME
+    char rawCopy[160];
+    strncpy(rawCopy, line, sizeof(rawCopy) - 1);
+    rawCopy[sizeof(rawCopy) - 1] = '\0';
+
     strToUpper(line);
-    char* tok[8] = { nullptr };
+    char* tok[12] = { nullptr };
     int nTok = 0;
     char* p = strtok(line, " \t");
-    while (p && nTok < 8) {
+    while (p && nTok < 12) {
       tok[nTok++] = p;
       p = strtok(nullptr, " \t");
     }
@@ -85,24 +114,34 @@ private:
 
     const char* cmd = tok[0];
 
-    // 1. BANTUAN & STATUS
-    if (strcmp(cmd, "HELP") == 0 || strcmp(cmd, "?") == 0) {
-      printHelp();
+    // 0. PROTOKOL TELEMETRI & SINKRONISASI WEBUSB PWA
+    if (strcmp(cmd, "GET_STATE") == 0) {
+      sendFullStateJson(io, isWeb);
       return;
     }
-    if (strcmp(cmd, "STATUS") == 0 || strcmp(cmd, "INFO") == 0) {
-      printStatus();
+    if (strcmp(cmd, "GET_VU") == 0) {
+      sendVuJson(io, isWeb);
       return;
     }
 
-    // 2. PRESET CEPAT (P1..P5 / LOAD 1..5 / SAVE 1..5 / RESET)
+    // 1. BANTUAN & STATUS TERMINAL
+    if (strcmp(cmd, "HELP") == 0 || strcmp(cmd, "?") == 0) {
+      printHelp(io, isWeb);
+      return;
+    }
+    if (strcmp(cmd, "STATUS") == 0 || strcmp(cmd, "INFO") == 0) {
+      printStatus(io, isWeb);
+      return;
+    }
+
+    // 2. PRESET CEPAT (P1..P5 / LOAD 1..5 / SAVE 1..5 / NAME 1..5 <nama> / RESET)
     if (strlen(cmd) == 2 && cmd[0] == 'P' && cmd[1] >= '1' && cmd[1] <= '5') {
-      loadPresetSlot((uint8_t)(cmd[1] - '1'), ui);
+      loadPresetSlot((uint8_t)(cmd[1] - '1'), ui, io, isWeb);
       return;
     }
     if (strcmp(cmd, "LOAD") == 0 && nTok >= 2) {
       int idx = atoi(tok[1]) - 1;
-      if (idx >= 0 && idx < 5) loadPresetSlot((uint8_t)idx, ui);
+      if (idx >= 0 && idx < 5) loadPresetSlot((uint8_t)idx, ui, io, isWeb);
       return;
     }
     if (strcmp(cmd, "SAVE") == 0) {
@@ -112,8 +151,41 @@ private:
         g_presets[idx].dap = g_activeDap;
         saveAllToFlashNow();
         ui.wakeFromSleep();
-        Serial.print("OK: Tersimpan ke ");
-        Serial.println(g_presets[idx].name);
+        char out[48];
+        snprintf(out, sizeof(out), "OK: Tersimpan ke %s", g_presets[idx].name);
+        sendLine(io, isWeb, out);
+      }
+      return;
+    }
+    if (strcmp(cmd, "NAME") == 0 && nTok >= 3) {
+      int idx = atoi(tok[1]) - 1;
+      if (idx >= 0 && idx < 5) {
+        // Ambil nama dari rawCopy setelah token ke-2
+        char* s = rawCopy;
+        while (*s == ' ' || *s == '\t') s++;
+        while (*s && *s != ' ' && *s != '\t') s++; // skip NAME
+        while (*s == ' ' || *s == '\t') s++;
+        while (*s && *s != ' ' && *s != '\t') s++; // skip index
+        while (*s == ' ' || *s == '\t') s++;
+
+        char cleanName[10] = {0};
+        size_t j = 0;
+        for (size_t i = 0; s[i] != '\0' && j < 9; i++) {
+          char ch = s[i];
+          if (ch == '"' || ch == '\\') ch = '_';
+          if (ch >= 32 && ch <= 126) {
+            cleanName[j++] = (char)toupper((unsigned char)ch);
+          }
+        }
+        if (j > 0) {
+          strncpy(g_presets[idx].name, cleanName, 10);
+          g_presets[idx].name[9] = '\0';
+          markConfigDirty();
+          ui.wakeFromSleep();
+          char out[48];
+          snprintf(out, sizeof(out), "OK: Nama P%d = %s", idx + 1, g_presets[idx].name);
+          sendLine(io, isWeb, out);
+        }
       }
       return;
     }
@@ -124,7 +196,7 @@ private:
       g_shared.dacOutputMode.store(g_sysCfg.dacOutputMode, std::memory_order_release);
       saveAllToFlashNow();
       ui.wakeFromSleep();
-      Serial.println("OK: Semua preset direset ke default");
+      sendLine(io, isWeb, "OK: Semua preset direset ke default");
       return;
     }
 
@@ -135,14 +207,14 @@ private:
         g_shared.dacOutputMode.store(DAC_OUT_PCM_I2S, std::memory_order_release);
         markConfigDirty();
         ui.wakeFromSleep();
-        Serial.println("OK: Output = PCM I2S (GP9/10/11)");
+        sendLine(io, isWeb, "OK: Output = PCM I2S");
       } else if (strcmp(tok[1], "PWM") == 0) {
         g_sysCfg.dacOutputMode = DAC_OUT_PICO_PWM;
         g_shared.dacOutputMode.store(DAC_OUT_PICO_PWM, std::memory_order_release);
         g_shared.pcmTestTone.store(false, std::memory_order_release);
         markConfigDirty();
         ui.wakeFromSleep();
-        Serial.println("OK: Output = PICO PWM (GP18/19)");
+        sendLine(io, isWeb, "OK: Output = PICO PWM");
       }
       return;
     }
@@ -154,21 +226,45 @@ private:
       }
       g_shared.pcmTestTone.store(on, std::memory_order_release);
       ui.wakeFromSleep();
-      Serial.println(on ? "OK: Tes Nada 1kHz = ON" : "OK: Tes Nada 1kHz = OFF");
+      sendLine(io, isWeb, on ? "OK: Tes Nada 1kHz = ON" : "OK: Tes Nada 1kHz = OFF");
       return;
     }
 
-    // 4. LAYAR OLED (VU, SCR, BRI, ROT, WAKE)
+    // 4. LAYAR OLED, SENSITIVITAS VU & DURASI LOGO BOOT
     if (strcmp(cmd, "VU") == 0 && nTok >= 2) {
       g_sysCfg.vuMeterEnabled = isOnStr(tok[1]);
       markConfigDirty();
       ui.wakeFromSleep();
-      Serial.println(g_sysCfg.vuMeterEnabled ? "OK: VU Meter = ON" : "OK: VU Meter = OFF");
+      sendLine(io, isWeb, g_sysCfg.vuMeterEnabled ? "OK: VU Meter = ON" : "OK: VU Meter = OFF");
+      return;
+    }
+    if (strcmp(cmd, "VUSENS") == 0 && nTok >= 2) {
+      int s = atoi(tok[1]);
+      if (s < 50) s = 50;
+      if (s > 400) s = 400;
+      g_sysCfg.vuSensitivityPct = (uint16_t)s;
+      markConfigDirty();
+      ui.wakeFromSleep();
+      char out[40];
+      snprintf(out, sizeof(out), "OK: Sensitivitas VU = %d%%", s);
+      sendLine(io, isWeb, out);
+      return;
+    }
+    if (strcmp(cmd, "BOOTMS") == 0 && nTok >= 2) {
+      int ms = atoi(tok[1]);
+      if (ms < 0) ms = 0;
+      if (ms > 5000) ms = 5000;
+      g_sysCfg.bootLogoMs = (uint16_t)ms;
+      markConfigDirty();
+      ui.wakeFromSleep();
+      char out[44];
+      snprintf(out, sizeof(out), "OK: Durasi Logo Boot = %d ms", ms);
+      sendLine(io, isWeb, out);
       return;
     }
     if (strcmp(cmd, "WAKE") == 0) {
       ui.wakeFromSleep();
-      Serial.println("OK: Layar OLED aktif");
+      sendLine(io, isWeb, "OK: Layar OLED aktif");
       return;
     }
     if (strcmp(cmd, "SCR") == 0 && nTok >= 2) {
@@ -183,7 +279,7 @@ private:
         ui.sleepNow();
       }
       markConfigDirty();
-      Serial.println("OK: Mode layar diperbarui");
+      sendLine(io, isWeb, "OK: Mode layar diperbarui");
       return;
     }
     if (strcmp(cmd, "BRI") == 0 && nTok >= 2) {
@@ -193,20 +289,20 @@ private:
       g_sysCfg.brightnessPct = (uint8_t)b;
       ui.wakeFromSleep();
       markConfigDirty();
-      Serial.print("OK: Kecerahan = ");
-      Serial.print(b);
-      Serial.println("%");
+      char out[36];
+      snprintf(out, sizeof(out), "OK: Kecerahan = %d%%", b);
+      sendLine(io, isWeb, out);
       return;
     }
     if (strcmp(cmd, "ROT") == 0 && nTok >= 2) {
       g_sysCfg.rotate180 = (atoi(tok[1]) == 180 || isOnStr(tok[1]));
       ui.wakeFromSleep();
       markConfigDirty();
-      Serial.println(g_sysCfg.rotate180 ? "OK: Rotasi = 180" : "OK: Rotasi = 0");
+      sendLine(io, isWeb, g_sysCfg.rotate180 ? "OK: Rotasi = 180" : "OK: Rotasi = 0");
       return;
     }
 
-    // 5. 5-BAND EQUALIZER (EQ ON/OFF/FLAT atau EQ b1 b2 b3 b4 b5, atau EQB 1..5 dB)
+    // 5. 5-BAND EQUALIZER
     if (strcmp(cmd, "EQ") == 0 && nTok >= 2) {
       if (strcmp(tok[1], "FLAT") == 0 || strcmp(tok[1], "RESET") == 0) {
         for (int i = 0; i < 5; i++) g_activeDap.eqGain01dB[i] = 0;
@@ -220,7 +316,7 @@ private:
         g_activeDap.eqEnabled = isOnStr(tok[1]);
       }
       commitDapChange(ui);
-      Serial.println("OK: 5-Band EQ diperbarui");
+      sendLine(io, isWeb, "OK: 5-Band EQ diperbarui");
       return;
     }
     if (strcmp(cmd, "EQB") == 0 && nTok >= 3) {
@@ -229,16 +325,16 @@ private:
         g_activeDap.eqGain01dB[band] = clamp16(parseDb01(tok[2]), -120, 120);
         if (g_activeDap.eqGain01dB[band] != 0) g_activeDap.eqEnabled = true;
         commitDapChange(ui);
-        Serial.println("OK: Band EQ diperbarui");
+        sendLine(io, isWeb, "OK: Band EQ diperbarui");
       }
       return;
     }
 
-    // 6. DSP LAINNYA (BYP, PRE, BAL, CF, NIGHT, LIM, FADE)
+    // 6. DSP LAINNYA (BYP, PRE, BAL, CF, NIGHT, LIM, LIMTH, FADE)
     if (strcmp(cmd, "BYP") == 0 && nTok >= 2) {
       g_activeDap.bitPerfectBypass = isOnStr(tok[1]);
       commitDapChange(ui);
-      Serial.println(g_activeDap.bitPerfectBypass ? "OK: Bit-Perfect = ON" : "OK: Bit-Perfect = OFF");
+      sendLine(io, isWeb, g_activeDap.bitPerfectBypass ? "OK: Bit-Perfect = ON" : "OK: Bit-Perfect = OFF");
       return;
     }
     if (strcmp(cmd, "PRE") == 0 && nTok >= 2) {
@@ -251,7 +347,7 @@ private:
         g_activeDap.preampEnabled = (g_activeDap.preamp01dB != 0);
       }
       commitDapChange(ui);
-      Serial.println("OK: Pre-Amp diperbarui");
+      sendLine(io, isWeb, "OK: Pre-Amp diperbarui");
       return;
     }
     if (strcmp(cmd, "BAL") == 0 && nTok >= 2) {
@@ -264,7 +360,7 @@ private:
         g_activeDap.balanceEnabled = (g_activeDap.balance01dB != 0);
       }
       commitDapChange(ui);
-      Serial.println("OK: L/R Balance diperbarui");
+      sendLine(io, isWeb, "OK: L/R Balance diperbarui");
       return;
     }
     if (strcmp(cmd, "CF") == 0 && nTok >= 2) {
@@ -277,7 +373,7 @@ private:
         g_activeDap.crossfeedEnabled = true;
       }
       commitDapChange(ui);
-      Serial.println("OK: Crossfeed diperbarui");
+      sendLine(io, isWeb, "OK: Crossfeed diperbarui");
       return;
     }
     if (strcmp(cmd, "NIGHT") == 0 && nTok >= 2) {
@@ -290,7 +386,7 @@ private:
         g_activeDap.nightEnabled = true;
       }
       commitDapChange(ui);
-      Serial.println("OK: Night/Gaming mode diperbarui");
+      sendLine(io, isWeb, "OK: Night/Gaming mode diperbarui");
       return;
     }
     if (strcmp(cmd, "LIM") == 0 && nTok >= 2) {
@@ -305,13 +401,13 @@ private:
         g_activeDap.limiterMode = LIM_MODE_SOFT;
       }
       commitDapChange(ui);
-      Serial.println("OK: Limiter diperbarui");
+      sendLine(io, isWeb, "OK: Limiter diperbarui");
       return;
     }
     if (strcmp(cmd, "LIMTH") == 0 && nTok >= 2) {
       g_activeDap.limiterThresh01dB = clamp16(parseDb01(tok[1]), -240, 0);
       commitDapChange(ui);
-      Serial.println("OK: Limiter Threshold diperbarui");
+      sendLine(io, isWeb, "OK: Limiter Threshold diperbarui");
       return;
     }
     if (strcmp(cmd, "FADE") == 0 && nTok >= 2) {
@@ -324,19 +420,20 @@ private:
         g_activeDap.softFadeEnabled = true;
       }
       commitDapChange(ui);
-      Serial.println("OK: Soft Fade diperbarui");
+      sendLine(io, isWeb, "OK: Soft Fade diperbarui");
       return;
     }
 
-    Serial.println("Perintah tidak dikenal. Ketik HELP untuk daftar perintah.");
+    sendLine(io, isWeb, "ERR: Perintah tidak dikenal (ketik HELP)");
   }
 
-  void loadPresetSlot(uint8_t idx, DisplayUi& ui) {
+  void loadPresetSlot(uint8_t idx, DisplayUi& ui, Stream& io, bool isWeb) {
     g_sysCfg.activePresetIdx = idx;
     g_activeDap = g_presets[idx].dap;
     commitDapChange(ui);
-    Serial.print("OK: Preset aktif = ");
-    Serial.println(g_presets[idx].name);
+    char out[48];
+    snprintf(out, sizeof(out), "OK: Preset aktif = %s", g_presets[idx].name);
+    sendLine(io, isWeb, out);
   }
 
   void commitDapChange(DisplayUi& ui) {
@@ -345,37 +442,91 @@ private:
     ui.wakeFromSleep();
   }
 
-  void printStatus() {
-    Serial.println("=== KNIGHT-PCM 5102A PICO ===");
-    Serial.print("CPU    : "); Serial.print(rp2040.f_cpu() / 1000000UL); Serial.println(" MHz (OC)");
-    Serial.print("Preset : "); Serial.println(g_presets[g_sysCfg.activePresetIdx].name);
-    Serial.print("Rate   : "); Serial.print(g_shared.sampleRateHz.load()); Serial.println(" Hz");
-    Serial.print("Output : "); Serial.println(g_sysCfg.dacOutputMode == DAC_OUT_PCM_I2S ? "PCM I2S" : "PICO PWM");
-    Serial.print("Bypass : "); Serial.println(g_activeDap.bitPerfectBypass ? "ON" : "OFF");
-    Serial.print("EQ ("); Serial.print(g_activeDap.eqEnabled ? "ON" : "OFF"); Serial.print("): ");
-    for (int i = 0; i < 5; i++) {
-      Serial.print(g_activeDap.eqGain01dB[i] / 10.0f, 1);
-      Serial.print(i < 4 ? " | " : " dB\n");
-    }
-    Serial.print("Preamp : "); Serial.print(g_activeDap.preamp01dB / 10.0f, 1); Serial.println(" dB");
-    Serial.print("CF/NGT : "); Serial.print(g_activeDap.crossfeedEnabled ? "CF:ON " : "CF:OFF ");
-    Serial.println(g_activeDap.nightEnabled ? "NGT:ON" : "NGT:OFF");
+  void sendVuJson(Stream& io, bool isWeb) {
+    char json[160];
+    snprintf(json, sizeof(json),
+      "{\"t\":\"vu\",\"l\":%lu,\"r\":%lu,\"gr\":%lu,\"sr\":%lu,\"act\":%d,\"mute\":%d,\"test\":%d}",
+      (unsigned long)g_shared.vuLeftMilli.load(std::memory_order_relaxed),
+      (unsigned long)g_shared.vuRightMilli.load(std::memory_order_relaxed),
+      (unsigned long)g_shared.limiterGr01dB.load(std::memory_order_relaxed),
+      (unsigned long)g_shared.sampleRateHz.load(std::memory_order_relaxed),
+      g_shared.streamActive.load(std::memory_order_relaxed) ? 1 : 0,
+      g_shared.hostMuted.load(std::memory_order_relaxed) ? 1 : 0,
+      g_shared.pcmTestTone.load(std::memory_order_relaxed) ? 1 : 0
+    );
+    sendLine(io, isWeb, json);
   }
 
-  void printHelp() {
-    Serial.println("=== DAFTAR PERINTAH KNIGHT DAC ===");
-    Serial.println("P1..P5          : Muat preset 1-5");
-    Serial.println("SAVE [1..5]     : Simpan ke slot flash");
-    Serial.println("EQ b1 b2 b3 b4 b5 : Set EQ dB (60/230/910/3.6k/14k)");
-    Serial.println("EQ ON/OFF/FLAT  : Toggle/reset EQ");
-    Serial.println("BYP ON/OFF      : Bit-Perfect Bypass");
-    Serial.println("PRE <-18..12>   : Pre-Amp gain dB");
-    Serial.println("CF <10..100/OFF>: Crossfeed %");
-    Serial.println("NIGHT <10..100/OFF>: Night/Gaming mode");
-    Serial.println("LIM SOFT/HARD/OFF : Digital Limiter");
-    Serial.println("TEST ON/OFF     : Nada tes sinus 1kHz");
-    Serial.println("OUT PCM/PWM     : Pilih output I2S/PWM");
-    Serial.println("SCR NORMAL/DIM/SLEEP | BRI 10..100 | ROT 0/180");
-    Serial.println("STATUS          : Cek frekuensi OC & konfigurasi aktif");
+  void sendFullStateJson(Stream& io, bool isWeb) {
+    char json[512];
+    snprintf(json, sizeof(json),
+      "{\"t\":\"state\",\"cpu\":%lu,\"sr\":%lu,\"out\":%u,\"test\":%d,\"preset\":%u,"
+      "\"names\":[\"%s\",\"%s\",\"%s\",\"%s\",\"%s\"],"
+      "\"vuEn\":%d,\"vuSens\":%u,\"bootMs\":%u,\"scr\":%u,\"bri\":%u,\"rot\":%d,"
+      "\"byp\":%d,\"eqEn\":%d,\"eq\":[%d,%d,%d,%d,%d],"
+      "\"preEn\":%d,\"pre\":%d,\"balEn\":%d,\"bal\":%d,"
+      "\"cfEn\":%d,\"cf\":%u,\"ngtEn\":%d,\"ngt\":%u,"
+      "\"limEn\":%d,\"limM\":%u,\"limTh\":%d,\"fadeEn\":%d,\"fadeMs\":%u}",
+      (unsigned long)(rp2040.f_cpu() / 1000000UL),
+      (unsigned long)g_shared.sampleRateHz.load(std::memory_order_relaxed),
+      (unsigned int)g_sysCfg.dacOutputMode,
+      g_shared.pcmTestTone.load(std::memory_order_relaxed) ? 1 : 0,
+      (unsigned int)g_sysCfg.activePresetIdx,
+      g_presets[0].name, g_presets[1].name, g_presets[2].name, g_presets[3].name, g_presets[4].name,
+      g_sysCfg.vuMeterEnabled ? 1 : 0,
+      (unsigned int)g_sysCfg.vuSensitivityPct,
+      (unsigned int)g_sysCfg.bootLogoMs,
+      (unsigned int)g_sysCfg.screenMode,
+      (unsigned int)g_sysCfg.brightnessPct,
+      g_sysCfg.rotate180 ? 1 : 0,
+      g_activeDap.bitPerfectBypass ? 1 : 0,
+      g_activeDap.eqEnabled ? 1 : 0,
+      (int)g_activeDap.eqGain01dB[0], (int)g_activeDap.eqGain01dB[1], (int)g_activeDap.eqGain01dB[2],
+      (int)g_activeDap.eqGain01dB[3], (int)g_activeDap.eqGain01dB[4],
+      g_activeDap.preampEnabled ? 1 : 0, (int)g_activeDap.preamp01dB,
+      g_activeDap.balanceEnabled ? 1 : 0, (int)g_activeDap.balance01dB,
+      g_activeDap.crossfeedEnabled ? 1 : 0, (unsigned int)g_activeDap.crossfeedLevelPct,
+      g_activeDap.nightEnabled ? 1 : 0, (unsigned int)g_activeDap.nightIntensityPct,
+      g_activeDap.limiterEnabled ? 1 : 0, (unsigned int)g_activeDap.limiterMode,
+      (int)g_activeDap.limiterThresh01dB,
+      g_activeDap.softFadeEnabled ? 1 : 0, (unsigned int)g_activeDap.softFadeMs
+    );
+    sendLine(io, isWeb, json);
+  }
+
+  void printStatus(Stream& io, bool isWeb) {
+    sendLine(io, isWeb, "=== KNIGHT-PCM 5102A PICO ===");
+    char line[64];
+    snprintf(line, sizeof(line), "CPU    : %lu MHz (OC)", (unsigned long)(rp2040.f_cpu() / 1000000UL));
+    sendLine(io, isWeb, line);
+    snprintf(line, sizeof(line), "Preset : %s", g_presets[g_sysCfg.activePresetIdx].name);
+    sendLine(io, isWeb, line);
+    snprintf(line, sizeof(line), "Rate   : %lu Hz | Out: %s",
+             (unsigned long)g_shared.sampleRateHz.load(),
+             g_sysCfg.dacOutputMode == DAC_OUT_PCM_I2S ? "PCM I2S" : "PICO PWM");
+    sendLine(io, isWeb, line);
+    snprintf(line, sizeof(line), "VU Sens: %u%% | Boot Logo: %u ms",
+             (unsigned int)g_sysCfg.vuSensitivityPct,
+             (unsigned int)g_sysCfg.bootLogoMs);
+    sendLine(io, isWeb, line);
+    snprintf(line, sizeof(line), "EQ (%s): %.1f | %.1f | %.1f | %.1f | %.1f dB",
+             g_activeDap.eqEnabled ? "ON" : "OFF",
+             g_activeDap.eqGain01dB[0] / 10.0f, g_activeDap.eqGain01dB[1] / 10.0f,
+             g_activeDap.eqGain01dB[2] / 10.0f, g_activeDap.eqGain01dB[3] / 10.0f,
+             g_activeDap.eqGain01dB[4] / 10.0f);
+    sendLine(io, isWeb, line);
+  }
+
+  void printHelp(Stream& io, bool isWeb) {
+    sendLine(io, isWeb, "=== PERINTAH CADANGAN KNIGHT DAC ===");
+    sendLine(io, isWeb, "P1..P5 | SAVE [1..5] | NAME <1..5> <NAMA> | RESET");
+    sendLine(io, isWeb, "EQ b1 b2 b3 b4 b5 | EQB <1..5> <dB> | EQ ON/OFF/FLAT");
+    sendLine(io, isWeb, "BYP ON/OFF | PRE <-18..12> | BAL <-6..6>");
+    sendLine(io, isWeb, "CF <10..100/OFF> | NIGHT <10..100/OFF>");
+    sendLine(io, isWeb, "LIM SOFT/HARD/OFF | LIMTH <-24..0> | FADE <10..200>");
+    sendLine(io, isWeb, "OUT PCM/PWM | TEST ON/OFF");
+    sendLine(io, isWeb, "VU ON/OFF | VUSENS <50..400> | BOOTMS <0..5000>");
+    sendLine(io, isWeb, "SCR NORMAL/DIM/SLEEP | BRI <10..100> | ROT <0/180>");
+    sendLine(io, isWeb, "STATUS | HELP");
   }
 };
