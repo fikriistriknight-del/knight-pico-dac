@@ -59,7 +59,10 @@ public:
       oled.print("KNIGHT-PCM 5102A PICO");
       oled.display();
 
-      delay(g_sysCfg.bootLogoMs);
+      uint32_t splashStart = millis();
+      while ((uint32_t)(millis() - splashStart) < g_sysCfg.bootLogoMs) {
+        delay(2);
+      }
     }
 
     lastActivityMs = millis();
@@ -244,6 +247,7 @@ private:
     uint8_t mode  = g_shared.dacOutputMode.load(std::memory_order_relaxed);
     uint32_t sr   = testTone ? 48000U : g_shared.sampleRateHz.load(std::memory_order_relaxed);
     uint32_t bd   = g_shared.bitDepth.load(std::memory_order_relaxed);
+    uint8_t pIdx  = (g_sysCfg.activePresetIdx < 5) ? g_sysCfg.activePresetIdx : 0;
 
     oled.setCursor(0, 0);
     if (testTone) {
@@ -258,7 +262,7 @@ private:
 
     oled.setCursor(62, 0);
     oled.print("[");
-    oled.print(g_presets[g_sysCfg.activePresetIdx].name);
+    oled.print(g_presets[pIdx].name);
     oled.print("]");
 
     oled.setCursor(0, 12);
