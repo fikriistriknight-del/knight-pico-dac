@@ -1,3 +1,4 @@
+// src/ui_display.h
 #pragma once
 #include <Arduino.h>
 #include <Wire.h>
@@ -100,7 +101,7 @@ public:
     if (!oledReady) return;
     uint32_t now = millis();
 
-    // Cek perubahan volume dari HP (UAC2 Volume / Mute)
+    // Cek perubahan volume / mute dari HP (UAC2 Volume / Mute)
     uint32_t vSeq = g_shared.volEventSeq.load(std::memory_order_acquire);
     if (vSeq != lastVolSeq) {
       lastVolSeq = vSeq;
@@ -324,7 +325,7 @@ private:
       oled.print("DIRECT BIT-PERFECT");
     } else {
       char dspBar[24];
-      snprintf(dspBar, sizeof(dspBar), "EQ:%s LIM:%s CF:%s",
+      snprintf(dspBar, sizeof(dspBar), "10EQ:%s LM:%s CF:%s",
                g_activeDap.eqEnabled ? "ON" : "OF",
                g_activeDap.limiterEnabled ? "ON" : "OF",
                g_activeDap.crossfeedEnabled ? "ON" : "OF");
