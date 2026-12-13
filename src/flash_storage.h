@@ -5,7 +5,7 @@
 #include "config.h"
 
 #define FLASH_MAGIC_CODE  0x4B4E4754UL // "KNGT"
-#define FLASH_STRUCT_VER  0x0001
+#define FLASH_STRUCT_VER  0x0002
 #define EEPROM_TOTAL_SIZE 2048
 
 static bool     s_flashDirty = false;
@@ -57,6 +57,8 @@ inline void loadAllFromFlash() {
     g_sysCfg = img.sys;
     if (g_sysCfg.activePresetIdx >= 5) g_sysCfg.activePresetIdx = 0;
     if (g_sysCfg.brightnessPct < 10 || g_sysCfg.brightnessPct > 100) g_sysCfg.brightnessPct = 80;
+    if (g_sysCfg.vuSensitivityPct < 50 || g_sysCfg.vuSensitivityPct > 400) g_sysCfg.vuSensitivityPct = 100;
+    if (g_sysCfg.bootLogoMs > 5000) g_sysCfg.bootLogoMs = BOOT_SPLASH_MS;
     for (int i = 0; i < 5; i++) {
       g_presets[i] = img.presets[i];
       g_presets[i].name[9] = '\0';
