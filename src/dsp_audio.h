@@ -1,82 +1,89 @@
+// src/dsp_audio.h
 #pragma once
 #include <Arduino.h>
 #include <math.h>
 #include <stdint.h>
 #include "config.h"
 
-static constexpr int64_t DSP_FULL_SCALE_Q27 = (1LL << 27);
-static constexpr int32_t DSP_FULL_SCALE_I32 = (1L << 27);
-static constexpr int64_t BIQUAD_COEF_ONE_30 = (1LL << 30);
+static constexpr int64_t DSP_FULL_SCALE_Q27  = (1LL << 27);
+static constexpr int32_t DSP_FULL_SCALE_I32  = (1L << 27);
+static constexpr int32_t BIQUAD_SHIFT        = 30;
+static constexpr int64_t BIQUAD_COEF_ONE     = (1LL << BIQUAD_SHIFT);
 
-static constexpr float EQ_FREQS[5] = { 60.0f, 230.0f, 910.0f, 3600.0f, 14000.0f };
+// 10-Band ISO Standard IEM Frequencies (31 Hz - 16 kHz)
+static constexpr float EQ_FREQS[EQ_BAND_COUNT] = {
+  31.0f, 62.0f, 125.0f, 250.0f, 500.0f,
+  1000.0f, 2000.0f, 4000.0f, 8000.0f, 16000.0f
+};
 
+// Clamp ke ±2^30 (memberi headroom +18 dB di atas Q27 sebelum limiter)
 static inline int32_t __not_in_flash_func(clamp64ToDsp)(int64_t val) {
-  const int64_t maxLim = (1LL << 31) - 1LL;
+  const int64_t maxLim = (1LL << 30) - 1LL;
   if (val > maxLim)  return (int32_t)maxLim;
   if (val < -maxLim) return (int32_t)(-maxLim);
   return (int32_t)val;
 }
 
 static inline int32_t db01ToQ16(int16_t db01) {
-  float lin = powf(10.0f, ((float)db01 / 10.0f) / 20.0f);
-  int64_t q = llroundf(lin * 65536.0f);
-  if (q > 1572864LL) q = 1572864LL; // Mendukung hingga > +24 dB (1,038,675)
+  double lin = pow(10.0, ((double)db01 / 10.0) / 20.0);
+  int64_t q = llround(lin * 65536.0);
+  if (q > 1572864LL) q = 1572864LL; // Mendukung hingga > +24.0 dB
   if (q < 0) q = 0;
   return (int32_t)q;
 }
 
-static inline BiquadCoefsQ30 calcPeakingQ30(float freqHz, float sampleRate, float qFactor, float gainDb) {
-  BiquadCoefsQ30 c{};
-  if (fabsf(gainDb) < 0.05f) {
-    c.b0 = (int32_t)BIQUAD_COEF_ONE_30;
+static inline BiquadCoefsQ40 calcPeakingCoefs(double freqHz, double sampleRate, double qFactor, double gainDb) {
+  BiquadCoefsQ40 c{};
+  if (fabs(gainDb) < 0.05) {
+    c.b0 = BIQUAD_COEF_ONE;
     c.b1 = c.b2 = c.a1 = c.a2 = 0;
     c.active = false;
     return c;
   }
-  if (freqHz > sampleRate * 0.45f) freqHz = sampleRate * 0.45f;
-  float A     = powf(10.0f, gainDb / 40.0f);
-  float w0    = 2.0f * (float)M_PI * freqHz / sampleRate;
-  float sn    = sinf(w0);
-  float cs    = cosf(w0);
-  float alpha = sn / (2.0f * qFactor);
+  if (freqHz > sampleRate * 0.45) freqHz = sampleRate * 0.45;
+  double A     = pow(10.0, gainDb / 40.0);
+  double w0    = 2.0 * M_PI * freqHz / sampleRate;
+  double sn    = sin(w0);
+  double cs    = cos(w0);
+  double alpha = sn / (2.0 * qFactor);
 
-  float fb0 = 1.0f + alpha * A;
-  float fb1 = -2.0f * cs;
-  float fb2 = 1.0f - alpha * A;
-  float fa0 = 1.0f + alpha / A;
-  float fa1 = -2.0f * cs;
-  float fa2 = 1.0f - alpha / A;
+  double fb0 = 1.0 + alpha * A;
+  double fb1 = -2.0 * cs;
+  double fb2 = 1.0 - alpha * A;
+  double fa0 = 1.0 + alpha / A;
+  double fa1 = -2.0 * cs;
+  double fa2 = 1.0 - alpha / A;
 
-  float scale = (float)BIQUAD_COEF_ONE_30 / fa0;
-  c.b0 = (int32_t)llroundf(fb0 * scale);
-  c.b1 = (int32_t)llroundf(fb1 * scale);
-  c.b2 = (int32_t)llroundf(fb2 * scale);
-  c.a1 = (int32_t)llroundf(fa1 * scale);
-  c.a2 = (int32_t)llroundf(fa2 * scale);
+  double scale = (double)BIQUAD_COEF_ONE / fa0;
+  c.b0 = (int64_t)llround(fb0 * scale);
+  c.b1 = (int64_t)llround(fb1 * scale);
+  c.b2 = (int64_t)llround(fb2 * scale);
+  c.a1 = (int64_t)llround(fa1 * scale);
+  c.a2 = (int64_t)llround(fa2 * scale);
   c.active = true;
   return c;
 }
 
-static inline BiquadCoefsQ30 calcLowPassQ30(float freqHz, float sampleRate, float qFactor) {
-  BiquadCoefsQ30 c{};
-  float w0    = 2.0f * (float)M_PI * freqHz / sampleRate;
-  float sn    = sinf(w0);
-  float cs    = cosf(w0);
-  float alpha = sn / (2.0f * qFactor);
+static inline BiquadCoefsQ40 calcLowPassCoefs(double freqHz, double sampleRate, double qFactor) {
+  BiquadCoefsQ40 c{};
+  double w0    = 2.0 * M_PI * freqHz / sampleRate;
+  double sn    = sin(w0);
+  double cs    = cos(w0);
+  double alpha = sn / (2.0 * qFactor);
 
-  float fb0 = (1.0f - cs) * 0.5f;
-  float fb1 = 1.0f - cs;
-  float fb2 = (1.0f - cs) * 0.5f;
-  float fa0 = 1.0f + alpha;
-  float fa1 = -2.0f * cs;
-  float fa2 = 1.0f - alpha;
+  double fb0 = (1.0 - cs) * 0.5;
+  double fb1 = 1.0 - cs;
+  double fb2 = (1.0 - cs) * 0.5;
+  double fa0 = 1.0 + alpha;
+  double fa1 = -2.0 * cs;
+  double fa2 = 1.0 - alpha;
 
-  float scale = (float)BIQUAD_COEF_ONE_30 / fa0;
-  c.b0 = (int32_t)llroundf(fb0 * scale);
-  c.b1 = (int32_t)llroundf(fb1 * scale);
-  c.b2 = (int32_t)llroundf(fb2 * scale);
-  c.a1 = (int32_t)llroundf(fa1 * scale);
-  c.a2 = (int32_t)llroundf(fa2 * scale);
+  double scale = (double)BIQUAD_COEF_ONE / fa0;
+  c.b0 = (int64_t)llround(fb0 * scale);
+  c.b1 = (int64_t)llround(fb1 * scale);
+  c.b2 = (int64_t)llround(fb2 * scale);
+  c.a1 = (int64_t)llround(fa1 * scale);
+  c.a2 = (int64_t)llround(fa2 * scale);
   c.active = true;
   return c;
 }
@@ -93,12 +100,13 @@ inline void publishDapConfigToCore1(const DapConfig& cfg, uint32_t sr = 0) {
   prep.cfg        = cfg;
   prep.preampQ16  = cfg.preampEnabled ? db01ToQ16(cfg.preamp01dB) : 65536;
 
-  for (int i = 0; i < 5; i++) {
-    float gDb = cfg.eqEnabled ? ((float)cfg.eqGain01dB[i] / 10.0f) : 0.0f;
-    prep.eqCoefs[i] = calcPeakingQ30(EQ_FREQS[i], (float)sr, 1.41f, gDb);
+  // Q = 1.414 (1-Oktaf ISO) agar antar-band 31Hz..16kHz menyatu mulus
+  for (int i = 0; i < EQ_BAND_COUNT; i++) {
+    double gDb = cfg.eqEnabled ? ((double)cfg.eqGain01dB[i] / 10.0) : 0.0;
+    prep.eqCoefs[i] = calcPeakingCoefs((double)EQ_FREQS[i], (double)sr, 1.414, gDb);
   }
 
-  prep.cfLpCoefs = calcLowPassQ30(700.0f, (float)sr, 0.707f);
+  prep.cfLpCoefs = calcLowPassCoefs(700.0, (double)sr, 0.707);
   if (cfg.crossfeedEnabled) {
     int32_t mix = ((int32_t)cfg.crossfeedLevelPct * 29491) / 100;
     prep.crossfeedMixQ16    = mix;
@@ -124,21 +132,21 @@ inline void publishDapConfigToCore1(const DapConfig& cfg, uint32_t sr = 0) {
 
   prep.limThreshQ27 = (int32_t)(((int64_t)DSP_FULL_SCALE_Q27 * db01ToQ16(cfg.limiterThresh01dB)) >> 16);
   if (prep.limThreshQ27 < 1024) prep.limThreshQ27 = 1024;
-  float atkSamples = ((float)cfg.limiterAttackMs * (float)sr) / 1000.0f;
-  float relSamples = ((float)cfg.limiterReleaseMs * (float)sr) / 1000.0f;
-  if (atkSamples < 1.0f) atkSamples = 1.0f;
-  if (relSamples < 1.0f) relSamples = 1.0f;
-  prep.limAttackCoefQ16  = (uint32_t)(65536.0f * (1.0f - expf(-1.0f / atkSamples)));
-  prep.limReleaseCoefQ16 = (uint32_t)(65536.0f * (1.0f - expf(-1.0f / relSamples)));
+  double atkSamples = ((double)cfg.limiterAttackMs * (double)sr) / 1000.0;
+  double relSamples = ((double)cfg.limiterReleaseMs * (double)sr) / 1000.0;
+  if (atkSamples < 1.0) atkSamples = 1.0;
+  if (relSamples < 1.0) relSamples = 1.0;
+  prep.limAttackCoefQ16  = (uint32_t)(65536.0 * (1.0 - exp(-1.0 / atkSamples)));
+  prep.limReleaseCoefQ16 = (uint32_t)(65536.0 * (1.0 - exp(-1.0 / relSamples)));
   if (prep.limAttackCoefQ16 < 1) prep.limAttackCoefQ16 = 1;
   if (prep.limReleaseCoefQ16 < 1) prep.limReleaseCoefQ16 = 1;
 
-  prep.nightAtkQ16 = (uint32_t)(65536.0f * (1.0f - expf(-1.0f / (0.005f * sr))));
-  prep.nightRelQ16 = (uint32_t)(65536.0f * (1.0f - expf(-1.0f / (0.180f * sr))));
+  prep.nightAtkQ16 = (uint32_t)(65536.0 * (1.0 - exp(-1.0 / (0.005 * (double)sr))));
+  prep.nightRelQ16 = (uint32_t)(65536.0 * (1.0 - exp(-1.0 / (0.180 * (double)sr))));
 
-  float fadeSamples = ((float)cfg.softFadeMs * (float)sr) / 1000.0f;
-  if (fadeSamples < 16.0f) fadeSamples = 16.0f;
-  prep.fadeStepQ16 = (int32_t)(65536.0f / fadeSamples);
+  double fadeSamples = ((double)cfg.softFadeMs * (double)sr) / 1000.0;
+  if (fadeSamples < 16.0) fadeSamples = 16.0;
+  prep.fadeStepQ16 = (int32_t)(65536.0 / fadeSamples);
   if (prep.fadeStepQ16 < 1) prep.fadeStepQ16 = 1;
 
   uint32_t base = g_shared.cfgSeq.load(std::memory_order_relaxed) & ~1U;
@@ -149,47 +157,37 @@ inline void publishDapConfigToCore1(const DapConfig& cfg, uint32_t sr = 0) {
   g_shared.cfgSeq.store(base + 2U, std::memory_order_release);
 }
 
-// Biquad Q30 dengan Error Feedback (1st-order noise shaping) agar 60 Hz bebas osilasi
+// Transposed Direct Form II dengan state internal 64-bit penuh:
+// Presisi tinggi pada 31 Hz & 62 Hz tanpa error-feedback loop & bebas osilasi
 struct BiquadFilter {
-  BiquadCoefsQ30 c{ (int32_t)BIQUAD_COEF_ONE_30, 0, 0, 0, 0, false };
-  int32_t x1[2]  = {0, 0}, x2[2] = {0, 0};
-  int32_t y1[2]  = {0, 0}, y2[2] = {0, 0};
-  int64_t err[2] = {0, 0};
+  BiquadCoefsQ40 c{ BIQUAD_COEF_ONE, 0, 0, 0, 0, false };
+  int64_t z1[2] = {0, 0};
+  int64_t z2[2] = {0, 0};
 
   void resetState() {
-    x1[0] = x1[1] = x2[0] = x2[1] = 0;
-    y1[0] = y1[1] = y2[0] = y2[1] = 0;
-    err[0] = err[1] = 0;
+    z1[0] = z1[1] = 0;
+    z2[0] = z2[1] = 0;
   }
 
   inline int32_t __not_in_flash_func(process)(int32_t x, uint8_t ch) {
     if (!c.active) return x;
 
-    // Redam sisa ekor sub-LSB saat sinyal hening agar tidak pernah terjadi limit-cycle
-    if (x == 0 && x1[ch] == 0 && x2[ch] == 0) {
-      int32_t ay1 = (y1[ch] < 0) ? -y1[ch] : y1[ch];
-      int32_t ay2 = (y2[ch] < 0) ? -y2[ch] : y2[ch];
-      if (ay1 < 32 && ay2 < 32) {
-        y1[ch] = y2[ch] = 0;
-        err[ch] = 0;
-        return 0;
+    int64_t acc = c.b0 * (int64_t)x + z1[ch];
+    int32_t y   = clamp64ToDsp(acc >> BIQUAD_SHIFT);
+
+    z1[ch] = (c.b1 * (int64_t)x) - (c.a1 * (int64_t)y) + z2[ch];
+    z2[ch] = (c.b2 * (int64_t)x) - (c.a2 * (int64_t)y);
+
+    // Flush denormal/sub-LSB tail saat sinyal benar-benar hening
+    if (x == 0 && y == 0) {
+      int64_t az1 = (z1[ch] < 0) ? -z1[ch] : z1[ch];
+      int64_t az2 = (z2[ch] < 0) ? -z2[ch] : z2[ch];
+      if (az1 < (1LL << 32) && az2 < (1LL << 32)) {
+        z1[ch] = 0;
+        z2[ch] = 0;
       }
     }
 
-    int64_t acc = (int64_t)c.b0 * x
-                + (int64_t)c.b1 * x1[ch]
-                + (int64_t)c.b2 * x2[ch]
-                - (int64_t)c.a1 * y1[ch]
-                - (int64_t)c.a2 * y2[ch]
-                + err[ch];
-
-    int32_t y = clamp64ToDsp(acc >> 30);
-    err[ch]   = acc - ((int64_t)y << 30);
-
-    x2[ch] = x1[ch];
-    x1[ch] = x;
-    y2[ch] = y1[ch];
-    y1[ch] = y;
     return y;
   }
 };
@@ -200,7 +198,7 @@ public:
   uint32_t          lastSeq = 0;
   uint32_t          currentSampleRate = 48000;
 
-  BiquadFilter      eqBands[5];
+  BiquadFilter      eqBands[EQ_BAND_COUNT];
   BiquadFilter      crossfeedLp;
 
   int32_t           limEnvQ27 = 0;
@@ -214,7 +212,7 @@ public:
 
   void init(uint32_t sr) {
     currentSampleRate = sr;
-    for (int i = 0; i < 5; i++) eqBands[i].resetState();
+    for (int i = 0; i < EQ_BAND_COUNT; i++) eqBands[i].resetState();
     crossfeedLp.resetState();
     fadeGainQ16 = 0;
   }
@@ -222,7 +220,7 @@ public:
   // 100% operasi integer di SRAM tanpa memanggil fungsi math/flash
   void __not_in_flash_func(syncParameters)(uint32_t sr) {
     if (sr != currentSampleRate) {
-      for (int i = 0; i < 5; i++) eqBands[i].resetState();
+      for (int i = 0; i < EQ_BAND_COUNT; i++) eqBands[i].resetState();
       crossfeedLp.resetState();
       limEnvQ27 = 0;
       nightEnvQ27 = 0;
@@ -238,7 +236,7 @@ public:
 
     p = snap;
     lastSeq = seq;
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < EQ_BAND_COUNT; i++) {
       eqBands[i].c = p.eqCoefs[i];
     }
     crossfeedLp.c = p.cfLpCoefs;
@@ -268,7 +266,7 @@ public:
       return;
     }
 
-    // Skala 24-bit (±2^23) -> Q27 (±2^27 = DSP_FULL_SCALE_I32) agar unity gain sama persis dengan Bit-Perfect
+    // Skala 24-bit (±2^23) -> Q27 (±2^27 = DSP_FULL_SCALE_I32)
     int32_t sL = inL24 << 4;
     int32_t sR = inR24 << 4;
 
@@ -278,8 +276,8 @@ public:
     }
 
     if (cfg.eqEnabled) {
-      for (int b = 0; b < 5; b++) {
-        if (cfg.eqGain01dB[b] != 0) {
+      for (int b = 0; b < EQ_BAND_COUNT; b++) {
+        if (eqBands[b].c.active) {
           sL = eqBands[b].process(sL, 0);
           sR = eqBands[b].process(sR, 1);
         }
