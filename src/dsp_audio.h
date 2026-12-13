@@ -333,8 +333,9 @@ public:
       int32_t absR = (sR < 0) ? -sR : sR;
       int32_t peak = (absL > absR) ? absL : absR;
 
+      // Tangkap puncak secara instan agar transien bass tidak lolos ke hard-clip
       if (peak > limEnvQ27) {
-        limEnvQ27 += (int32_t)(((int64_t)(peak - limEnvQ27) * p.limAttackCoefQ16) >> 16);
+        limEnvQ27 = peak;
       } else {
         limEnvQ27 += (int32_t)(((int64_t)(peak - limEnvQ27) * p.limReleaseCoefQ16) >> 16);
       }
@@ -342,15 +343,17 @@ public:
       if (limEnvQ27 > p.limThreshQ27) {
         int32_t limGainQ16 = (int32_t)(((int64_t)p.limThreshQ27 << 16) / limEnvQ27);
         if (cfg.limiterMode == LIM_MODE_SOFT) {
-          int64_t over = limEnvQ27 - p.limThreshQ27;
-          int64_t softTarget = p.limThreshQ27 + (over >> 3);
-          if (softTarget > DSP_FULL_SCALE_Q27) softTarget = DSP_FULL_SCALE_Q27;
+          int64_t headRoom   = DSP_FULL_SCALE_Q27 - p.limThreshQ27;
+          int64_t over       = limEnvQ27 - p.limThreshQ27;
+          int64_t softTarget = p.limThreshQ27 + ((headRoom * over) / (over + headRoom + 1));
+          if (softTarget > (DSP_FULL_SCALE_Q27 - 1)) softTarget = DSP_FULL_SCALE_Q27 - 1;
           limGainQ16 = (int32_t)((softTarget << 16) / limEnvQ27);
         }
         sL = (int32_t)(((int64_t)sL * limGainQ16) >> 16);
         sR = (int32_t)(((int64_t)sR * limGainQ16) >> 16);
 
         int32_t attenRatio = 65536 - limGainQ16;
+        if (attenRatio < 0) attenRatio = 0;
         gr01dB = (uint32_t)((attenRatio * 240) >> 16);
       }
     }
