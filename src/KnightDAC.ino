@@ -164,9 +164,9 @@ void __not_in_flash_func(loop1)() {
   if (targetPlay) {
     bool stalled = ((millis() - lastSampleMs) >= 35U);
 
-    // Bangun cadangan 192 frame (~4 ms @ 48 kHz) saat stream mulai atau pulih dari jitter
+    // Bangun cadangan 32 frame (<1 ms) agar paket kecil 44.1 kHz langsung mengalir
     if (!primedStream) {
-      if (g_audioRing.available() >= 192) {
+      if (g_audioRing.available() >= 32) {
         primedStream = true;
         lastSampleMs = millis();
       } else if (!stalled) {
