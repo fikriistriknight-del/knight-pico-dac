@@ -11,13 +11,11 @@
 // ============================================================================
 // INSTANCE GLOBAL
 // ============================================================================
-SharedAudioState g_shared;
-SystemConfig     g_sysCfg;
-DapConfig        g_activeDap;
-PresetSlot       g_presets[5];
-
-volatile uint32_t g_dspSnapshotSeq = 0;
-DapConfig         g_dspStagingCopy;
+SharedAudioState  g_shared;
+SystemConfig      g_sysCfg;
+DapConfig         g_activeDap;
+PresetSlot        g_presets[5];
+DspPreparedParams g_dspStagingCopy;
 
 AudioRingBuffer      g_audioRing;
 Adafruit_USBD_UAC1   g_usbAudio;
@@ -47,7 +45,7 @@ static const int32_t kSine1kTable[48] = {
 };
 
 // ============================================================================
-// CORE 0: SETUP & LOOP (USB AUDIO/WEBUSB/CDC, OLED I2C, FLASH AUTO-SAVE)
+// CORE 0: SETUP & LOOP (USB AUDIO/WEBUSB/CDC, HITUNG DSP, OLED I2C, FLASH)
 // ============================================================================
 void setup() {
   loadAllFromFlash();
@@ -62,6 +60,10 @@ void setup() {
 
 void loop() {
   static uint32_t lastUiRefreshMs = 0;
+
+  if (g_shared.recalcDspReq.exchange(false, std::memory_order_acquire)) {
+    publishDapConfigToCore1(g_activeDap, g_shared.sampleRateHz.load(std::memory_order_acquire));
+  }
 
   g_serialCtrl.poll(g_ui);
   g_ui.updatePowerState();
@@ -95,10 +97,9 @@ void __not_in_flash_func(loop1)() {
   static uint16_t toneVuCnt  = 0;
 
   bool     testToneOn  = g_shared.pcmTestTone.load(std::memory_order_acquire);
-  uint8_t  desiredMode = testToneOn ? DAC_OUT_PCM_I2S : g_shared.dacOutputMode.load(std::memory_order_acquire);
+  uint8_t  desiredMode = g_shared.dacOutputMode.load(std::memory_order_acquire);
   uint32_t desiredSr   = testToneOn ? 48000U : g_shared.sampleRateHz.load(std::memory_order_acquire);
 
-  // Berpindah driver secara aman hanya saat mode output atau sample rate berubah
   if (desiredMode != activeMode || desiredSr != activeSr) {
     if (activeMode == DAC_OUT_PCM_I2S) {
       g_i2s.end();
@@ -120,13 +121,18 @@ void __not_in_flash_func(loop1)() {
     activeSr   = desiredSr;
   }
 
-  // Mode Tes Mandiri DAC PCM5102A (Nada 1 kHz langsung ke I2S GP9/10/11)
+  // Mode Tes Mandiri 1 kHz (berjalan di PCM I2S maupun PICO PWM)
   if (testToneOn) {
     int32_t s = kSine1kTable[toneIdx];
     toneIdx = (uint8_t)((toneIdx + 1U) % 48U);
 
-    g_i2s.write(s);
-    g_i2s.write(s);
+    if (activeMode == DAC_OUT_PCM_I2S) {
+      g_i2s.write(s);
+      g_i2s.write(s);
+    } else {
+      g_pwm.write((int16_t)(s >> 16));
+      g_pwm.write((int16_t)(s >> 16));
+    }
 
     if ((++toneVuCnt & 0x1FFU) == 0) {
       g_shared.vuLeftMilli.store(250, std::memory_order_relaxed);
