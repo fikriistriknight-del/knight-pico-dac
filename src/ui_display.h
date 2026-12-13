@@ -14,6 +14,11 @@ public:
   bool     isSleeping     = false;
   bool     oledReady      = false;
 
+  int      peakHoldL      = 0;
+  int      peakHoldR      = 0;
+  uint8_t  peakTimerL     = 0;
+  uint8_t  peakTimerR     = 0;
+
   void begin() {
     pinMode(PIN_OLED_SDA, INPUT_PULLUP);
     pinMode(PIN_OLED_SCL, INPUT_PULLUP);
@@ -31,18 +36,20 @@ public:
     applyOrientationAndBrightness(false);
 
     // ------------------------------------------------------------------------
-    // BOOT SCREEN (1,5 DETIK) - GAMBAR LOGO KNIGHT + TEKS
+    // BOOT SCREEN - DURASI SESUAI SETELAN FLASH (g_sysCfg.bootLogoMs)
     // ------------------------------------------------------------------------
-    oled.clearDisplay();
-    oled.drawBitmap(0, 0, knight_logo, 128, 48, SSD1306_WHITE);
-    oled.drawFastHLine(0, 49, 128, SSD1306_WHITE);
-    oled.setTextSize(1);
-    oled.setTextColor(SSD1306_WHITE);
-    oled.setCursor(2, 53);
-    oled.print("KNIGHT-PCM 5102A PICO");
-    oled.display();
+    if (g_sysCfg.bootLogoMs > 0) {
+      oled.clearDisplay();
+      oled.drawBitmap(0, 0, knight_logo, 128, 48, SSD1306_WHITE);
+      oled.drawFastHLine(0, 49, 128, SSD1306_WHITE);
+      oled.setTextSize(1);
+      oled.setTextColor(SSD1306_WHITE);
+      oled.setCursor(2, 53);
+      oled.print("KNIGHT-PCM 5102A PICO");
+      oled.display();
 
-    delay(BOOT_SPLASH_MS);
+      delay(g_sysCfg.bootLogoMs);
+    }
 
     lastActivityMs = millis();
   }
@@ -148,25 +155,53 @@ private:
     }
 
     if (g_sysCfg.vuMeterEnabled) {
-      uint32_t vuL = g_shared.vuLeftMilli.load(std::memory_order_relaxed);
-      uint32_t vuR = g_shared.vuRightMilli.load(std::memory_order_relaxed);
-      int wL = (int)((vuL * 106) / 1000);
-      int wR = (int)((vuR * 106) / 1000);
+      uint32_t sens = g_sysCfg.vuSensitivityPct;
+      uint32_t vuL  = (g_shared.vuLeftMilli.load(std::memory_order_relaxed) * sens) / 100U;
+      uint32_t vuR  = (g_shared.vuRightMilli.load(std::memory_order_relaxed) * sens) / 100U;
+      if (vuL > 1000U) vuL = 1000U;
+      if (vuR > 1000U) vuR = 1000U;
+
+      int wL = (int)((vuL * 106U) / 1000U);
+      int wR = (int)((vuR * 106U) / 1000U);
+
+      // Peak Hold L
+      if (wL >= peakHoldL) {
+        peakHoldL  = wL;
+        peakTimerL = 18;
+      } else if (peakTimerL > 0) {
+        peakTimerL--;
+      } else if (peakHoldL > 0) {
+        peakHoldL -= 2;
+        if (peakHoldL < 0) peakHoldL = 0;
+      }
+
+      // Peak Hold R
+      if (wR >= peakHoldR) {
+        peakHoldR  = wR;
+        peakTimerR = 18;
+      } else if (peakTimerR > 0) {
+        peakTimerR--;
+      } else if (peakHoldR > 0) {
+        peakHoldR -= 2;
+        if (peakHoldR < 0) peakHoldR = 0;
+      }
 
       oled.setCursor(0, 26); oled.print("L");
       oled.drawRect(10, 26, 110, 7, SSD1306_WHITE);
       if (wL > 0) oled.fillRect(12, 28, wL, 3, SSD1306_WHITE);
+      if (peakHoldL > 1) oled.drawFastVLine(11 + peakHoldL, 27, 5, SSD1306_WHITE);
 
       oled.setCursor(0, 36); oled.print("R");
       oled.drawRect(10, 36, 110, 7, SSD1306_WHITE);
       if (wR > 0) oled.fillRect(12, 38, wR, 3, SSD1306_WHITE);
+      if (peakHoldR > 1) oled.drawFastVLine(11 + peakHoldR, 37, 5, SSD1306_WHITE);
     } else {
       oled.drawFastHLine(0, 34, 128, SSD1306_WHITE);
       oled.setCursor(18, 38);
       oled.print(g_activeDap.bitPerfectBypass ? "BIT-PERFECT MODE" : "DSP ENGINE READY");
     }
 
-    // Baris status bawah: indikator modul DSP aktif (dikontrol via HP Android)
+    // Baris status bawah: indikator modul DSP aktif
     oled.drawFastHLine(0, 50, 128, SSD1306_WHITE);
     oled.setCursor(0, 54);
     if (g_activeDap.bitPerfectBypass) {
