@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <EEPROM.h>
 #include <stddef.h>
+#include <string.h>
 #include "config.h"
 #include "dsp_audio.h"
 
@@ -53,8 +54,15 @@ inline void saveAllToFlashNow() {
   }
   img.crc32 = calcCrc32((const uint8_t*)&img, offsetof(FlashImage, crc32));
 
+  FlashImage existing = {};
+  EEPROM.get(0, existing);
+  if (memcmp(&existing, &img, sizeof(FlashImage)) == 0) {
+    s_flashDirty = false;
+    return;
+  }
+
   g_shared.flashSyncMute.store(true, std::memory_order_release);
-  delay(45);
+  delay(15);
 
   EEPROM.put(0, img);
   EEPROM.commit();
