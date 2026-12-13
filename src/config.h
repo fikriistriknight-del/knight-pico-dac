@@ -135,7 +135,7 @@ struct DapConfig {
   uint16_t softFadeMs;                // 10..200 ms
 };
 
-// Koefisien Biquad Q25 64-bit (aman dari overflow sub-bass 31 Hz @ 96 kHz)
+// Koefisien Biquad Q30 64-bit (diproses dengan akumulator 128-bit bebas osilasi sub-bass)
 struct BiquadCoefsQ40 {
   int64_t b0;
   int64_t b1;
