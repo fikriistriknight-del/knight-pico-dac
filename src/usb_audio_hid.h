@@ -20,14 +20,21 @@ struct AudioRingBuffer {
   std::atomic<uint32_t> readIdx{0};
   std::atomic<bool>     flushReq{false};
 
-  inline void __not_in_flash_func(clear)() {
-    flushReq.store(true, std::memory_order_release);
-  }
-
   inline uint32_t __not_in_flash_func(available)() const {
+    if (flushReq.load(std::memory_order_acquire)) {
+      return 0;
+    }
     uint32_t w = writeIdx.load(std::memory_order_acquire);
     uint32_t r = readIdx.load(std::memory_order_relaxed);
     return (w - r);
+  }
+
+  inline void __not_in_flash_func(clear)() {
+    uint32_t w = writeIdx.load(std::memory_order_acquire);
+    uint32_t r = readIdx.load(std::memory_order_relaxed);
+    if (w != r) {
+      flushReq.store(true, std::memory_order_release);
+    }
   }
 
   inline uint32_t __not_in_flash_func(freeSpace)() const {
@@ -298,20 +305,13 @@ static inline void uac2UpdateGainAndOverlay() {
 static uint8_t s_rxScratch[CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX];
 
 // Hanya dipanggil dari konteks Task Core 0 (tidak pernah di ISR)
-// agar FIFO TinyUSB tidak pernah bentrok dan urutan byte 24-bit tetap utuh
+// Selalu menyedot FIFO TinyUSB agar endpoint USB tidak pernah macet/stall
 inline void uac2DrainRxTask() {
   uint16_t avail;
   uint8_t guard = 24;
   while (guard-- && (avail = tud_audio_available()) >= 6) {
-    uint32_t freeFrames = g_audioRing.freeSpace();
-    if (freeFrames == 0) {
-      break;
-    }
-
     uint16_t want = avail;
     if (want > sizeof(s_rxScratch)) want = sizeof(s_rxScratch);
-    uint32_t maxBytesByRing = freeFrames * 6U;
-    if (want > maxBytesByRing) want = (uint16_t)maxBytesByRing;
     want = (uint16_t)((want / 6) * 6);
     if (want == 0) break;
 
@@ -326,9 +326,7 @@ inline void uac2DrainRxTask() {
         l = (int32_t)(((int64_t)l * gain) >> 16);
         r = (int32_t)(((int64_t)r * gain) >> 16);
       }
-      if (!g_audioRing.push(l, r)) {
-        break;
-      }
+      g_audioRing.push(l, r);
     }
   }
 }
