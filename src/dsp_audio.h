@@ -7,18 +7,13 @@
 
 static constexpr int64_t DSP_FULL_SCALE_Q27  = (1LL << 27);
 static constexpr int32_t DSP_FULL_SCALE_I32  = (1L << 27);
-static constexpr int32_t BIQUAD_SHIFT        = 25;
+static constexpr int32_t BIQUAD_SHIFT        = 30;
 static constexpr int64_t BIQUAD_COEF_ONE     = (1LL << BIQUAD_SHIFT);
 
 // 10-Band ISO Standard IEM Frequencies (31 Hz - 16 kHz)
 static constexpr float EQ_FREQS[EQ_BAND_COUNT] = {
   31.0f, 62.0f, 125.0f, 250.0f, 500.0f,
   1000.0f, 2000.0f, 4000.0f, 8000.0f, 16000.0f
-};
-
-// Tabel -200 * log10(1 - i/32) untuk konversi Gain Reduction logaritmik cepat di SRAM
-static const uint16_t kLog2Db01Lut[17] = {
-  0, 3, 6, 9, 12, 15, 18, 21, 25, 29, 33, 37, 41, 45, 50, 55, 60
 };
 
 // Clamp ke ±2^30 (memberi headroom +18 dB di atas Q27 sebelum limiter)
@@ -29,32 +24,16 @@ static inline int32_t __not_in_flash_func(clamp64ToDsp)(int64_t val) {
   return (int32_t)val;
 }
 
-static inline int64_t __not_in_flash_func(clampState64)(int64_t val) {
-  const int64_t maxState = (1LL << 61);
-  if (val > maxState)  return maxState;
-  if (val < -maxState) return -maxState;
-  return val;
-}
-
-static inline uint32_t __not_in_flash_func(gainQ16ToGr01dB)(int32_t gainQ16) {
-  if (gainQ16 >= 65536) return 0;
-  if (gainQ16 <= 1) return 960;
-
-  uint32_t g   = (uint32_t)gainQ16;
-  uint32_t lz  = (uint32_t)__builtin_clz(g);
-  uint32_t oct = (lz > 16U) ? (lz - 16U) : 0U;
-  uint32_t norm = g << oct; // Rentang [32768 .. 65535]
-
-  uint32_t delta = 65536U - norm; // [1 .. 32768]
-  uint32_t idx   = delta >> 11;   // 0 .. 16
-  uint32_t rem   = delta & 0x7FFU;
-  if (idx >= 16U) {
-    return (oct * 60U) + 60U;
-  }
-  uint32_t d0 = kLog2Db01Lut[idx];
-  uint32_t d1 = kLog2Db01Lut[idx + 1U];
-  uint32_t sub = d0 + (((d1 - d0) * rem) >> 11);
-  return (oct * 60U) + sub;
+// Konversi gain Q16 (1..65536) ke redaman logaritmik 0.1 dB (-20 * log10(gain)) di SRAM
+static inline uint32_t __not_in_flash_func(gainQ16ToAtten01dB)(int32_t gainQ16) {
+  if (gainQ16 >= 65536) return 0U;
+  if (gainQ16 <= 1) return 963U;
+  uint32_t g = (uint32_t)gainQ16;
+  uint32_t k = 31U - (uint32_t)__builtin_clz(g);
+  uint32_t x = ((g - (1U << k)) << 8) >> k;
+  uint32_t frac01dB  = ((84U * x) >> 8) - ((24U * x * x) >> 16);
+  uint32_t whole01dB = ((16U - k) * 61651U) >> 10;
+  return (whole01dB > frac01dB) ? (whole01dB - frac01dB) : 0U;
 }
 
 static inline int32_t db01ToQ16(int16_t db01) {
@@ -190,13 +169,14 @@ inline void publishDapConfigToCore1(const DapConfig& cfg, uint32_t sr = 0) {
   g_shared.cfgSeq.store(base + 2U, std::memory_order_release);
 }
 
-// Transposed Direct Form II dengan state internal 64-bit tersaturasi
+// Transposed Direct Form II dengan akumulator intermediate 128-bit & state 64-bit:
+// Presisi tinggi pada 31 Hz & 62 Hz @ 96 kHz tanpa overflow maupun osilasi
 struct BiquadFilter {
   BiquadCoefsQ40 c{ BIQUAD_COEF_ONE, 0, 0, 0, 0, false };
   int64_t z1[2] = {0, 0};
   int64_t z2[2] = {0, 0};
 
-  void resetState() {
+  inline void __not_in_flash_func(resetState)() {
     z1[0] = z1[1] = 0;
     z2[0] = z2[1] = 0;
   }
@@ -204,17 +184,20 @@ struct BiquadFilter {
   inline int32_t __not_in_flash_func(process)(int32_t x, uint8_t ch) {
     if (!c.active) return x;
 
-    int64_t acc = c.b0 * (int64_t)x + z1[ch];
-    int32_t y   = clamp64ToDsp(acc >> BIQUAD_SHIFT);
+    __int128 acc = ((__int128)c.b0 * (__int128)x) + (__int128)z1[ch];
+    int32_t y    = clamp64ToDsp((int64_t)(acc >> BIQUAD_SHIFT));
 
-    z1[ch] = clampState64((c.b1 * (int64_t)x) - (c.a1 * (int64_t)y) + z2[ch]);
-    z2[ch] = clampState64((c.b2 * (int64_t)x) - (c.a2 * (int64_t)y));
+    __int128 nz1 = ((__int128)c.b1 * (__int128)x) - ((__int128)c.a1 * (__int128)y) + (__int128)z2[ch];
+    __int128 nz2 = ((__int128)c.b2 * (__int128)x) - ((__int128)c.a2 * (__int128)y);
+
+    z1[ch] = (int64_t)nz1;
+    z2[ch] = (int64_t)nz2;
 
     // Flush denormal/sub-LSB tail saat sinyal benar-benar hening
     if (x == 0 && y == 0) {
       int64_t az1 = (z1[ch] < 0) ? -z1[ch] : z1[ch];
       int64_t az2 = (z2[ch] < 0) ? -z2[ch] : z2[ch];
-      if (az1 < (1LL << 28) && az2 < (1LL << 28)) {
+      if (az1 < (1LL << 32) && az2 < (1LL << 32)) {
         z1[ch] = 0;
         z2[ch] = 0;
       }
@@ -229,7 +212,6 @@ public:
   DspPreparedParams p{};
   uint32_t          lastSeq = 0;
   uint32_t          currentSampleRate = 48000;
-  bool              wasBypassed = false;
 
   BiquadFilter      eqBands[EQ_BAND_COUNT];
   BiquadFilter      crossfeedLp;
@@ -243,17 +225,24 @@ public:
   int32_t           vuPeakR = 0;
   uint32_t          uiTickCounter = 0;
 
-  void init(uint32_t sr) {
-    currentSampleRate = sr;
-    resetAllStates();
-    fadeGainQ16 = 0;
-  }
+  bool              wasBypassed = true;
+  bool              wasEqEn     = false;
+  bool              wasCfEn     = false;
 
-  void __not_in_flash_func(resetAllStates)() {
+  inline void __not_in_flash_func(resetAllStates)() {
     for (int i = 0; i < EQ_BAND_COUNT; i++) eqBands[i].resetState();
     crossfeedLp.resetState();
     limEnvQ27 = 0;
     nightEnvQ27 = 0;
+  }
+
+  void init(uint32_t sr) {
+    currentSampleRate = sr;
+    resetAllStates();
+    fadeGainQ16 = 0;
+    wasBypassed = true;
+    wasEqEn     = false;
+    wasCfEn     = false;
   }
 
   // 100% operasi integer di SRAM tanpa memanggil fungsi math/flash
@@ -270,22 +259,9 @@ public:
     __dmb();
     if (g_shared.cfgSeq.load(std::memory_order_acquire) != seq) return;
 
-    bool prevEq = p.cfg.eqEnabled;
-    bool prevCf = p.cfg.crossfeedEnabled;
-
     p = snap;
     lastSeq = seq;
-
-    if ((wasBypassed && !p.cfg.bitPerfectBypass) || (!prevEq && p.cfg.eqEnabled)) {
-      for (int i = 0; i < EQ_BAND_COUNT; i++) eqBands[i].resetState();
-    }
-    if ((wasBypassed && !p.cfg.bitPerfectBypass) || (!prevCf && p.cfg.crossfeedEnabled)) {
-      crossfeedLp.resetState();
-    }
-    wasBypassed = p.cfg.bitPerfectBypass;
-
     for (int i = 0; i < EQ_BAND_COUNT; i++) {
-      if (!p.eqCoefs[i].active) eqBands[i].resetState();
       eqBands[i].c = p.eqCoefs[i];
     }
     crossfeedLp.c = p.cfLpCoefs;
@@ -307,12 +283,20 @@ public:
     }
 
     if (cfg.bitPerfectBypass) {
+      wasBypassed = true;
       int32_t rawL = targetPlay ? (inL24 << 8) : 0;
       int32_t rawR = targetPlay ? (inR24 << 8) : 0;
       outL32 = rawL;
       outR32 = rawR;
       updateTelemetry(targetPlay ? (inL24 << 4) : 0, targetPlay ? (inR24 << 4) : 0, 0);
       return;
+    }
+
+    if (wasBypassed) {
+      resetAllStates();
+      wasBypassed = false;
+      wasEqEn = cfg.eqEnabled;
+      wasCfEn = cfg.crossfeedEnabled;
     }
 
     // Skala 24-bit (±2^23) -> Q27 (±2^27 = DSP_FULL_SCALE_I32)
@@ -325,21 +309,33 @@ public:
     }
 
     if (cfg.eqEnabled) {
+      if (!wasEqEn) {
+        for (int b = 0; b < EQ_BAND_COUNT; b++) eqBands[b].resetState();
+        wasEqEn = true;
+      }
       for (int b = 0; b < EQ_BAND_COUNT; b++) {
         if (eqBands[b].c.active) {
           sL = eqBands[b].process(sL, 0);
           sR = eqBands[b].process(sR, 1);
         }
       }
+    } else {
+      wasEqEn = false;
     }
 
     if (cfg.crossfeedEnabled) {
+      if (!wasCfEn) {
+        crossfeedLp.resetState();
+        wasCfEn = true;
+      }
       int32_t lpL = crossfeedLp.process(sL, 0);
       int32_t lpR = crossfeedLp.process(sR, 1);
       int64_t mixL = ((int64_t)sL * p.crossfeedDirectQ16 + (int64_t)lpR * p.crossfeedMixQ16) >> 16;
       int64_t mixR = ((int64_t)sR * p.crossfeedDirectQ16 + (int64_t)lpL * p.crossfeedMixQ16) >> 16;
       sL = clamp64ToDsp(mixL);
       sR = clamp64ToDsp(mixR);
+    } else {
+      wasCfEn = false;
     }
 
     if (cfg.nightEnabled) {
@@ -398,10 +394,11 @@ public:
           if (softTarget > (DSP_FULL_SCALE_Q27 - 1)) softTarget = DSP_FULL_SCALE_Q27 - 1;
           limGainQ16 = (int32_t)((softTarget << 16) / limEnvQ27);
         }
+        if (limGainQ16 < 1) limGainQ16 = 1;
         sL = (int32_t)(((int64_t)sL * limGainQ16) >> 16);
         sR = (int32_t)(((int64_t)sR * limGainQ16) >> 16);
 
-        gr01dB = gainQ16ToGr01dB(limGainQ16);
+        gr01dB = gainQ16ToAtten01dB(limGainQ16);
       }
     }
 
