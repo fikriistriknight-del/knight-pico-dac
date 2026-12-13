@@ -24,14 +24,8 @@
 #define OLED_WIDTH         128
 #define OLED_HEIGHT        64
 
-// Rotary Encoder KY-040
-#define PIN_ENC_CLK        14
-#define PIN_ENC_DT         15
-#define PIN_ENC_SW         16
-
 // Konstanta Timing UI & Flash (ms)
 #define BOOT_SPLASH_MS     1500
-#define IDLE_FOCUS_MS      5000
 #define AUTO_DIM_MS        10000
 #define AUTO_SLEEP_MS      15000
 #define FLASH_SAVE_DELAY   3000
@@ -161,7 +155,7 @@ struct FlashImage {
 };
 
 // ============================================================================
-// LOCK-FREE ATOMIC BRIDGE ANTARA CORE 0 (UI/HID) <-> CORE 1 (USB AUDIO + DSP)
+// LOCK-FREE ATOMIC BRIDGE ANTARA CORE 0 (UI/SERIAL) <-> CORE 1 (USB AUDIO + DSP)
 // ============================================================================
 struct SharedAudioState {
   std::atomic<uint32_t> cfgSeq{0};
