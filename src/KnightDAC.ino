@@ -74,9 +74,11 @@ void loop() {
   processFlashAutoSave();
 
   uint32_t now = millis();
-  if ((now - lastUiRefreshMs) >= 40) {
+  if ((now - lastUiRefreshMs) >= 65) {
     lastUiRefreshMs = now;
+    uac2DrainRxTask();
     g_ui.render();
+    uac2DrainRxTask();
   }
 }
 
@@ -158,36 +160,38 @@ void __not_in_flash_func(loop1)() {
   int32_t outL = 0, outR = 0;
 
   if (targetPlay) {
-    // Tunggu cushion minimal 128 frame (~2.6 ms @ 48 kHz) saat stream baru mulai
-    // agar jitter paket USB tidak langsung mengosongkan ring buffer
+    bool stalled = ((millis() - lastSampleMs) >= 35U);
+
+    // Bangun cadangan 192 frame (~4 ms @ 48 kHz) saat stream mulai atau pulih dari jitter
     if (!primedStream) {
-      if (g_audioRing.available() < 128) {
+      if (g_audioRing.available() >= 192) {
+        primedStream = true;
+        lastSampleMs = millis();
+      } else if (!stalled) {
         tight_loop_contents();
         return;
       }
-      primedStream = true;
-      lastSampleMs = millis();
     }
 
     StereoSample24 sample;
-    if (g_audioRing.pop(sample)) {
+    if (primedStream && g_audioRing.pop(sample)) {
       lastInL = sample.l;
       lastInR = sample.r;
       lastSampleMs = millis();
       g_dsp.processFrame(sample.l, sample.r, true, outL, outR);
     } else {
-      // Sela antar-paket USB 1 ms: tahan tanpa menjejalkan angka nol selama < 35 ms
+      primedStream = false;
       if ((millis() - lastSampleMs) < 35U) {
         tight_loop_contents();
         return;
       }
-      primedStream = false;
       g_dsp.processFrame(lastInL, lastInR, false, outL, outR);
       lastInL = 0;
       lastInR = 0;
     }
   } else {
     primedStream = false;
+    lastSampleMs = millis();
     StereoSample24 dump;
     while (g_audioRing.pop(dump)) {}
     g_dsp.processFrame(lastInL, lastInR, false, outL, outR);
