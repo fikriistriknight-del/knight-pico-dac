@@ -19,8 +19,9 @@ PresetSlot       g_presets[5];
 volatile uint32_t g_dspSnapshotSeq = 0;
 DapConfig         g_dspStagingCopy;
 
-AudioRingBuffer    g_audioRing;
-Adafruit_USBD_UAC1 g_usbAudio;
+AudioRingBuffer      g_audioRing;
+Adafruit_USBD_UAC1   g_usbAudio;
+Adafruit_USBD_WebUSB g_usbWeb;
 
 static DisplayUi        g_ui;
 static SerialController g_serialCtrl;
@@ -46,7 +47,7 @@ static const int32_t kSine1kTable[48] = {
 };
 
 // ============================================================================
-// CORE 0: SETUP & LOOP (USB AUDIO/SERIAL, OLED I2C, FLASH AUTO-SAVE)
+// CORE 0: SETUP & LOOP (USB AUDIO/WEBUSB/CDC, OLED I2C, FLASH AUTO-SAVE)
 // ============================================================================
 void setup() {
   loadAllFromFlash();
