@@ -28,6 +28,7 @@
 #define BOOT_SPLASH_MS     1500
 #define AUTO_DIM_MS        10000
 #define AUTO_SLEEP_MS      15000
+#define VOL_OVERLAY_MS     2500
 #define FLASH_SAVE_DELAY   3000
 
 // ============================================================================
@@ -121,7 +122,7 @@ struct DapConfig {
   int16_t  balance01dB;         // -60..+60 (-6.0..+6.0 dB)
 
   bool     preampEnabled;
-  int16_t  preamp01dB;          // -180..+120 (-18.0..+12.0 dB)
+  int16_t  preamp01dB;          // -240..+240 (-24.0..+24.0 dB)
 
   bool     nightEnabled;
   uint8_t  nightIntensityPct;   // 10..100 %
@@ -130,6 +131,37 @@ struct DapConfig {
 
   bool     softFadeEnabled;
   uint16_t softFadeMs;          // 10..200 ms
+};
+
+struct BiquadCoefsQ30 {
+  int32_t b0;
+  int32_t b1;
+  int32_t b2;
+  int32_t a1;
+  int32_t a2;
+  bool    active;
+};
+
+// Paket parameter integer matang yang dihitung di Core 0 -> dibaca Core 1 tanpa FPU
+struct DspPreparedParams {
+  uint32_t       sampleRate;
+  DapConfig      cfg;
+  BiquadCoefsQ30 eqCoefs[5];
+  BiquadCoefsQ30 cfLpCoefs;
+
+  int32_t        preampQ16;
+  int32_t        balLeftQ16;
+  int32_t        balRightQ16;
+  int32_t        crossfeedMixQ16;
+  int32_t        crossfeedDirectQ16;
+
+  int32_t        limThreshQ27;
+  uint32_t       limAttackCoefQ16;
+  uint32_t       limReleaseCoefQ16;
+
+  uint32_t       nightAtkQ16;
+  uint32_t       nightRelQ16;
+  int32_t        fadeStepQ16;
 };
 
 struct SystemConfig {
@@ -167,6 +199,10 @@ struct SharedAudioState {
   std::atomic<bool>     streamActive{false};
   std::atomic<bool>     hostMuted{false};
   std::atomic<int32_t>  hostVol01dB{0};
+  std::atomic<uint8_t>  hostVolPct{100};
+  std::atomic<uint32_t> volEventSeq{0};
+
+  std::atomic<bool>     recalcDspReq{false};
 
   std::atomic<uint32_t> vuLeftMilli{0};
   std::atomic<uint32_t> vuRightMilli{0};
@@ -179,22 +215,11 @@ struct SharedAudioState {
   std::atomic<bool>     pcmTestTone{false};
 };
 
-extern SharedAudioState g_shared;
-extern SystemConfig     g_sysCfg;
-extern DapConfig        g_activeDap;
-extern PresetSlot       g_presets[5];
-
-extern volatile uint32_t g_dspSnapshotSeq;
-extern DapConfig         g_dspStagingCopy;
-
-inline void publishDapConfigToCore1(const DapConfig& cfg) {
-  uint32_t base = g_shared.cfgSeq.load(std::memory_order_relaxed) & ~1U;
-  g_shared.cfgSeq.store(base + 1U, std::memory_order_release);
-  __dmb();
-  g_dspStagingCopy = cfg;
-  __dmb();
-  g_shared.cfgSeq.store(base + 2U, std::memory_order_release);
-}
+extern SharedAudioState  g_shared;
+extern SystemConfig      g_sysCfg;
+extern DapConfig         g_activeDap;
+extern PresetSlot        g_presets[5];
+extern DspPreparedParams g_dspStagingCopy;
 
 inline void initDefaultPresets(SystemConfig& sys, PresetSlot presets[5]) {
   sys.vuMeterEnabled   = true;
