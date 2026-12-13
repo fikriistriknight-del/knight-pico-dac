@@ -31,8 +31,8 @@ public:
     Wire.setSDA(PIN_OLED_SDA);
     Wire.setSCL(PIN_OLED_SCL);
     Wire.begin();
-    // I2C 100 kHz agar tepi sinyal lembut dan bebas noise audio
-    Wire.setClock(100000);
+    // I2C 400 kHz (Fast Mode) agar transfer layar cepat & tidak memblokir USB Audio
+    Wire.setClock(400000);
 
     oledReady = oled.begin(SSD1306_SWITCHCAPVCC, OLED_I2C_ADDR);
     if (!oledReady) {
