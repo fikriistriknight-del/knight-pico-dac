@@ -1,3 +1,4 @@
+// src/serial_ctrl.h
 #pragma once
 #include <Arduino.h>
 #include <string.h>
@@ -44,10 +45,10 @@ public:
   }
 
 private:
-  char   _cdcBuf[128];
+  char   _cdcBuf[192];
   size_t _cdcLen = 0;
 
-  char   _webBuf[160];
+  char   _webBuf[192];
   size_t _webLen = 0;
 
   static int16_t clamp16(int32_t v, int16_t mn, int16_t mx) {
@@ -96,15 +97,15 @@ private:
   }
 
   void processLine(char* line, DisplayUi& ui, Stream& io, bool isWeb) {
-    char rawCopy[160];
+    char rawCopy[192];
     strncpy(rawCopy, line, sizeof(rawCopy) - 1);
     rawCopy[sizeof(rawCopy) - 1] = '\0';
 
     strToUpper(line);
-    char* tok[12] = { nullptr };
+    char* tok[16] = { nullptr };
     int nTok = 0;
     char* p = strtok(line, " \t");
-    while (p && nTok < 12) {
+    while (p && nTok < 16) {
       tok[nTok++] = p;
       p = strtok(nullptr, " \t");
     }
@@ -180,6 +181,17 @@ private:
           snprintf(out, sizeof(out), "OK: Nama P%d = %s", idx + 1, g_presets[idx].name);
           sendLine(io, isWeb, out);
         }
+      }
+      return;
+    }
+    if (strcmp(cmd, "DEL") == 0 || strcmp(cmd, "DELETE") == 0) {
+      int idx = (nTok >= 2) ? (atoi(tok[1]) - 1) : (int)g_sysCfg.activePresetIdx;
+      if (idx >= 0 && idx < 5) {
+        deletePresetSlotNow((uint8_t)idx);
+        ui.wakeFromSleep();
+        char out[48];
+        snprintf(out, sizeof(out), "OK: Slot %d dihapus ke default", idx + 1);
+        sendLine(io, isWeb, out);
       }
       return;
     }
@@ -291,10 +303,10 @@ private:
 
     if (strcmp(cmd, "EQ") == 0 && nTok >= 2) {
       if (strcmp(tok[1], "FLAT") == 0 || strcmp(tok[1], "RESET") == 0) {
-        for (int i = 0; i < 5; i++) g_activeDap.eqGain01dB[i] = 0;
+        for (int i = 0; i < EQ_BAND_COUNT; i++) g_activeDap.eqGain01dB[i] = 0;
         g_activeDap.eqEnabled = false;
-      } else if (nTok >= 6) {
-        for (int i = 0; i < 5; i++) {
+      } else if (nTok >= (1 + EQ_BAND_COUNT)) {
+        for (int i = 0; i < EQ_BAND_COUNT; i++) {
           g_activeDap.eqGain01dB[i] = clamp16(parseDb01(tok[i + 1]), -120, 120);
         }
         g_activeDap.eqEnabled = true;
@@ -302,12 +314,12 @@ private:
         g_activeDap.eqEnabled = isOnStr(tok[1]);
       }
       commitDapChange(ui);
-      sendLine(io, isWeb, "OK: 5-Band EQ diperbarui");
+      sendLine(io, isWeb, "OK: 10-Band EQ diperbarui");
       return;
     }
     if (strcmp(cmd, "EQB") == 0 && nTok >= 3) {
       int band = atoi(tok[1]) - 1;
-      if (band >= 0 && band < 5) {
+      if (band >= 0 && band < EQ_BAND_COUNT) {
         g_activeDap.eqGain01dB[band] = clamp16(parseDb01(tok[2]), -120, 120);
         if (g_activeDap.eqGain01dB[band] != 0) g_activeDap.eqEnabled = true;
         commitDapChange(ui);
@@ -415,29 +427,35 @@ private:
   void loadPresetSlot(uint8_t idx, DisplayUi& ui, Stream& io, bool isWeb) {
     g_sysCfg.activePresetIdx = idx;
     g_activeDap = g_presets[idx].dap;
-    commitDapChange(ui);
+    publishDapConfigToCore1(g_activeDap, g_shared.sampleRateHz.load(std::memory_order_acquire));
+    markConfigDirty();
+    ui.wakeFromSleep();
     char out[48];
     snprintf(out, sizeof(out), "OK: Preset aktif = %s", g_presets[idx].name);
     sendLine(io, isWeb, out);
   }
 
   void commitDapChange(DisplayUi& ui) {
+    if (g_sysCfg.activePresetIdx < 5) {
+      g_presets[g_sysCfg.activePresetIdx].dap = g_activeDap;
+    }
     publishDapConfigToCore1(g_activeDap, g_shared.sampleRateHz.load(std::memory_order_acquire));
     markConfigDirty();
     ui.wakeFromSleep();
   }
 
   void sendVuJson(Stream& io, bool isWeb) {
-    char json[160];
+    char json[192];
     snprintf(json, sizeof(json),
-      "{\"t\":\"vu\",\"l\":%lu,\"r\":%lu,\"gr\":%lu,\"sr\":%lu,\"act\":%d,\"mute\":%d,\"test\":%d}",
+      "{\"t\":\"vu\",\"l\":%lu,\"r\":%lu,\"gr\":%lu,\"sr\":%lu,\"act\":%d,\"mute\":%d,\"test\":%d,\"dirty\":%d}",
       (unsigned long)g_shared.vuLeftMilli.load(std::memory_order_relaxed),
       (unsigned long)g_shared.vuRightMilli.load(std::memory_order_relaxed),
       (unsigned long)g_shared.limiterGr01dB.load(std::memory_order_relaxed),
       (unsigned long)g_shared.sampleRateHz.load(std::memory_order_relaxed),
       g_shared.streamActive.load(std::memory_order_relaxed) ? 1 : 0,
       g_shared.hostMuted.load(std::memory_order_relaxed) ? 1 : 0,
-      g_shared.pcmTestTone.load(std::memory_order_relaxed) ? 1 : 0
+      g_shared.pcmTestTone.load(std::memory_order_relaxed) ? 1 : 0,
+      isConfigDirty() ? 1 : 0
     );
     sendLine(io, isWeb, json);
   }
@@ -445,10 +463,10 @@ private:
   void sendFullStateJson(Stream& io, bool isWeb) {
     char json[512];
     snprintf(json, sizeof(json),
-      "{\"t\":\"state\",\"cpu\":%lu,\"sr\":%lu,\"out\":%u,\"test\":%d,\"preset\":%u,"
+      "{\"t\":\"state\",\"cpu\":%lu,\"sr\":%lu,\"out\":%u,\"test\":%d,\"preset\":%u,\"dirty\":%d,"
       "\"names\":[\"%s\",\"%s\",\"%s\",\"%s\",\"%s\"],"
       "\"vuEn\":%d,\"vuSens\":%u,\"bootMs\":%u,\"scr\":%u,\"bri\":%u,\"rot\":%d,"
-      "\"byp\":%d,\"eqEn\":%d,\"eq\":[%d,%d,%d,%d,%d],"
+      "\"byp\":%d,\"eqEn\":%d,\"eq\":[%d,%d,%d,%d,%d,%d,%d,%d,%d,%d],"
       "\"preEn\":%d,\"pre\":%d,\"balEn\":%d,\"bal\":%d,"
       "\"cfEn\":%d,\"cf\":%u,\"ngtEn\":%d,\"ngt\":%u,"
       "\"limEn\":%d,\"limM\":%u,\"limTh\":%d,\"fadeEn\":%d,\"fadeMs\":%u}",
@@ -457,6 +475,7 @@ private:
       (unsigned int)g_sysCfg.dacOutputMode,
       g_shared.pcmTestTone.load(std::memory_order_relaxed) ? 1 : 0,
       (unsigned int)g_sysCfg.activePresetIdx,
+      isConfigDirty() ? 1 : 0,
       g_presets[0].name, g_presets[1].name, g_presets[2].name, g_presets[3].name, g_presets[4].name,
       g_sysCfg.vuMeterEnabled ? 1 : 0,
       (unsigned int)g_sysCfg.vuSensitivityPct,
@@ -467,7 +486,9 @@ private:
       g_activeDap.bitPerfectBypass ? 1 : 0,
       g_activeDap.eqEnabled ? 1 : 0,
       (int)g_activeDap.eqGain01dB[0], (int)g_activeDap.eqGain01dB[1], (int)g_activeDap.eqGain01dB[2],
-      (int)g_activeDap.eqGain01dB[3], (int)g_activeDap.eqGain01dB[4],
+      (int)g_activeDap.eqGain01dB[3], (int)g_activeDap.eqGain01dB[4], (int)g_activeDap.eqGain01dB[5],
+      (int)g_activeDap.eqGain01dB[6], (int)g_activeDap.eqGain01dB[7], (int)g_activeDap.eqGain01dB[8],
+      (int)g_activeDap.eqGain01dB[9],
       g_activeDap.preampEnabled ? 1 : 0, (int)g_activeDap.preamp01dB,
       g_activeDap.balanceEnabled ? 1 : 0, (int)g_activeDap.balance01dB,
       g_activeDap.crossfeedEnabled ? 1 : 0, (unsigned int)g_activeDap.crossfeedLevelPct,
@@ -480,8 +501,8 @@ private:
   }
 
   void printStatus(Stream& io, bool isWeb) {
-    sendLine(io, isWeb, "=== KNIGHT-PCM 5102A PICO ===");
-    char line[64];
+    sendLine(io, isWeb, "=== KNIGHT-PCM 5102A PICO (10-BAND) ===");
+    char line[96];
     snprintf(line, sizeof(line), "CPU    : %lu MHz (OC)", (unsigned long)(rp2040.f_cpu() / 1000000UL));
     sendLine(io, isWeb, line);
     snprintf(line, sizeof(line), "Preset : %s", g_presets[g_sysCfg.activePresetIdx].name);
@@ -490,22 +511,20 @@ private:
              (unsigned long)g_shared.sampleRateHz.load(),
              g_sysCfg.dacOutputMode == DAC_OUT_PCM_I2S ? "PCM I2S" : "PICO PWM");
     sendLine(io, isWeb, line);
-    snprintf(line, sizeof(line), "VU Sens: %u%% | Boot Logo: %u ms",
-             (unsigned int)g_sysCfg.vuSensitivityPct,
-             (unsigned int)g_sysCfg.bootLogoMs);
-    sendLine(io, isWeb, line);
-    snprintf(line, sizeof(line), "EQ (%s): %.1f | %.1f | %.1f | %.1f | %.1f dB",
+    snprintf(line, sizeof(line), "EQ (%s): %.1f %.1f %.1f %.1f %.1f | %.1f %.1f %.1f %.1f %.1f",
              g_activeDap.eqEnabled ? "ON" : "OFF",
              g_activeDap.eqGain01dB[0] / 10.0f, g_activeDap.eqGain01dB[1] / 10.0f,
              g_activeDap.eqGain01dB[2] / 10.0f, g_activeDap.eqGain01dB[3] / 10.0f,
-             g_activeDap.eqGain01dB[4] / 10.0f);
+             g_activeDap.eqGain01dB[4] / 10.0f, g_activeDap.eqGain01dB[5] / 10.0f,
+             g_activeDap.eqGain01dB[6] / 10.0f, g_activeDap.eqGain01dB[7] / 10.0f,
+             g_activeDap.eqGain01dB[8] / 10.0f, g_activeDap.eqGain01dB[9] / 10.0f);
     sendLine(io, isWeb, line);
   }
 
   void printHelp(Stream& io, bool isWeb) {
     sendLine(io, isWeb, "=== PERINTAH CADANGAN KNIGHT DAC ===");
-    sendLine(io, isWeb, "P1..P5 | SAVE [1..5] | NAME <1..5> <NAMA> | RESET");
-    sendLine(io, isWeb, "EQ b1 b2 b3 b4 b5 | EQB <1..5> <dB> | EQ ON/OFF/FLAT");
+    sendLine(io, isWeb, "P1..P5 | SAVE [1..5] | DEL [1..5] | NAME <1..5> <NAMA> | RESET");
+    sendLine(io, isWeb, "EQ b1..b10 | EQB <1..10> <dB> | EQ ON/OFF/FLAT");
     sendLine(io, isWeb, "BYP ON/OFF | PRE <-24..24> | BAL <-6..6>");
     sendLine(io, isWeb, "CF <10..100/OFF> | NIGHT <10..100/OFF>");
     sendLine(io, isWeb, "LIM SOFT/HARD/OFF | LIMTH <-24..0> | FADE <10..200>");
