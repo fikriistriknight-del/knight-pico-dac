@@ -106,11 +106,11 @@ enum ScreenPowerMode : uint8_t {
 
 struct DapConfig {
   bool     eqEnabled;
-  int16_t  eqGain01dB[5];       // -120..+120 (-12.0..+12.0 dB), step 5 (0.5 dB)
+  int16_t  eqGain01dB[5];       // -120..+120 (-12.0..+12.0 dB)
 
   bool     limiterEnabled;
   uint8_t  limiterMode;         // LimiterMode: 0=OFF, 1=SOFT, 2=HARD
-  int16_t  limiterThresh01dB;   // -240..0 (-24.0..0.0 dB), step 5
+  int16_t  limiterThresh01dB;   // -240..0 (-24.0..0.0 dB)
   uint16_t limiterAttackMs;     // 1..50 ms
   uint16_t limiterReleaseMs;    // 10..500 ms
 
@@ -133,12 +133,14 @@ struct DapConfig {
 };
 
 struct SystemConfig {
-  bool    vuMeterEnabled;
-  uint8_t screenMode;           // ScreenPowerMode
-  uint8_t brightnessPct;        // 10..100 step 10
-  bool    rotate180;
-  uint8_t activePresetIdx;      // 0..4 (P1..P5)
-  uint8_t dacOutputMode;        // DacOutputMode: 0=PCM I2S, 1=PICO PWM
+  bool     vuMeterEnabled;
+  uint8_t  screenMode;          // ScreenPowerMode
+  uint8_t  brightnessPct;       // 10..100
+  bool     rotate180;
+  uint8_t  activePresetIdx;     // 0..4 (P1..P5)
+  uint8_t  dacOutputMode;       // DacOutputMode: 0=PCM I2S, 1=PICO PWM
+  uint16_t vuSensitivityPct;    // 50..400 % (default 100%)
+  uint16_t bootLogoMs;          // 0..5000 ms (default 1500 ms)
 };
 
 struct PresetSlot {
@@ -155,7 +157,7 @@ struct FlashImage {
 };
 
 // ============================================================================
-// LOCK-FREE ATOMIC BRIDGE ANTARA CORE 0 (UI/SERIAL) <-> CORE 1 (USB AUDIO + DSP)
+// LOCK-FREE ATOMIC BRIDGE ANTARA CORE 0 (UI/WEBUSB/CDC) <-> CORE 1 (AUDIO/DSP)
 // ============================================================================
 struct SharedAudioState {
   std::atomic<uint32_t> cfgSeq{0};
@@ -195,12 +197,14 @@ inline void publishDapConfigToCore1(const DapConfig& cfg) {
 }
 
 inline void initDefaultPresets(SystemConfig& sys, PresetSlot presets[5]) {
-  sys.vuMeterEnabled  = true;
-  sys.screenMode      = SCR_NORMAL;
-  sys.brightnessPct   = 80;
-  sys.rotate180       = false;
-  sys.activePresetIdx = 0;
-  sys.dacOutputMode   = DAC_OUT_PCM_I2S;
+  sys.vuMeterEnabled   = true;
+  sys.screenMode       = SCR_NORMAL;
+  sys.brightnessPct    = 80;
+  sys.rotate180        = false;
+  sys.activePresetIdx  = 0;
+  sys.dacOutputMode    = DAC_OUT_PCM_I2S;
+  sys.vuSensitivityPct = 100;
+  sys.bootLogoMs       = BOOT_SPLASH_MS;
 
   DapConfig base = {};
   base.eqEnabled          = false;
