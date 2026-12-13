@@ -298,7 +298,7 @@ static uint8_t s_rxScratch[CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX];
 // agar FIFO TinyUSB tidak pernah bentrok dan urutan byte 24-bit tetap utuh
 inline void uac2DrainRxTask() {
   uint16_t avail;
-  uint8_t guard = 12;
+  uint8_t guard = 24;
   while (guard-- && (avail = tud_audio_available()) >= 6) {
     uint16_t want = avail;
     if (want > sizeof(s_rxScratch)) want = sizeof(s_rxScratch);
