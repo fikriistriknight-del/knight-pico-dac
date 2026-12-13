@@ -501,11 +501,12 @@ private:
   }
 
   void printStatus(Stream& io, bool isWeb) {
+    uint8_t pIdx = (g_sysCfg.activePresetIdx < 5) ? g_sysCfg.activePresetIdx : 0;
     sendLine(io, isWeb, "=== KNIGHT-PCM 5102A PICO (10-BAND) ===");
     char line[96];
-    snprintf(line, sizeof(line), "CPU    : %lu MHz (OC)", (unsigned long)(rp2040.f_cpu() / 1000000UL));
+    snprintf(line, sizeof(line), "CPU    : %lu MHz", (unsigned long)(rp2040.f_cpu() / 1000000UL));
     sendLine(io, isWeb, line);
-    snprintf(line, sizeof(line), "Preset : %s", g_presets[g_sysCfg.activePresetIdx].name);
+    snprintf(line, sizeof(line), "Preset : %s", g_presets[pIdx].name);
     sendLine(io, isWeb, line);
     snprintf(line, sizeof(line), "Rate   : %lu Hz | Out: %s",
              (unsigned long)g_shared.sampleRateHz.load(),
