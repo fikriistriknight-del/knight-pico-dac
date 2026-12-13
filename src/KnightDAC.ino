@@ -1,3 +1,4 @@
+// src/KnightDAC.ino
 #include <Arduino.h>
 #include <I2S.h>
 #include <PWMAudio.h>
@@ -61,6 +62,9 @@ void setup() {
 void loop() {
   static uint32_t lastUiRefreshMs = 0;
 
+  // Pastikan antrean paket audio USB rutin dikuras dari Task Core 0
+  uac2DrainRxTask();
+
   if (g_shared.recalcDspReq.exchange(false, std::memory_order_acquire)) {
     publishDapConfigToCore1(g_activeDap, g_shared.sampleRateHz.load(std::memory_order_acquire));
   }
@@ -89,12 +93,14 @@ void setup1() {
 }
 
 void __not_in_flash_func(loop1)() {
-  static uint8_t  activeMode = 255;
-  static uint32_t activeSr   = 48000;
-  static int32_t  lastInL    = 0;
-  static int32_t  lastInR    = 0;
-  static uint8_t  toneIdx    = 0;
-  static uint16_t toneVuCnt  = 0;
+  static uint8_t  activeMode   = 255;
+  static uint32_t activeSr     = 48000;
+  static int32_t  lastInL      = 0;
+  static int32_t  lastInR      = 0;
+  static uint8_t  toneIdx      = 0;
+  static uint16_t toneVuCnt    = 0;
+  static bool     primedStream = false;
+  static uint32_t lastSampleMs = 0;
 
   bool     testToneOn  = g_shared.pcmTestTone.load(std::memory_order_acquire);
   uint8_t  desiredMode = g_shared.dacOutputMode.load(std::memory_order_acquire);
@@ -117,8 +123,9 @@ void __not_in_flash_func(loop1)() {
       g_pwm.begin(desiredSr);
     }
 
-    activeMode = desiredMode;
-    activeSr   = desiredSr;
+    activeMode   = desiredMode;
+    activeSr     = desiredSr;
+    primedStream = false;
   }
 
   // Mode Tes Mandiri 1 kHz (berjalan di PCM I2S maupun PICO PWM)
@@ -148,13 +155,41 @@ void __not_in_flash_func(loop1)() {
   bool flashMute  = g_shared.flashSyncMute.load(std::memory_order_acquire);
   bool targetPlay = streamOn && !hostMute && !flashMute;
 
-  int32_t outL, outR;
-  StereoSample24 sample;
-  if (g_audioRing.pop(sample)) {
-    lastInL = sample.l;
-    lastInR = sample.r;
-    g_dsp.processFrame(sample.l, sample.r, targetPlay, outL, outR);
+  int32_t outL = 0, outR = 0;
+
+  if (targetPlay) {
+    // Tunggu cushion minimal 128 frame (~2.6 ms @ 48 kHz) saat stream baru mulai
+    // agar jitter paket USB tidak langsung mengosongkan ring buffer
+    if (!primedStream) {
+      if (g_audioRing.available() < 128) {
+        tight_loop_contents();
+        return;
+      }
+      primedStream = true;
+      lastSampleMs = millis();
+    }
+
+    StereoSample24 sample;
+    if (g_audioRing.pop(sample)) {
+      lastInL = sample.l;
+      lastInR = sample.r;
+      lastSampleMs = millis();
+      g_dsp.processFrame(sample.l, sample.r, true, outL, outR);
+    } else {
+      // Sela antar-paket USB 1 ms: tahan tanpa menjejalkan angka nol selama < 35 ms
+      if ((millis() - lastSampleMs) < 35U) {
+        tight_loop_contents();
+        return;
+      }
+      primedStream = false;
+      g_dsp.processFrame(lastInL, lastInR, false, outL, outR);
+      lastInL = 0;
+      lastInR = 0;
+    }
   } else {
+    primedStream = false;
+    StereoSample24 dump;
+    while (g_audioRing.pop(dump)) {}
     g_dsp.processFrame(lastInL, lastInR, false, outL, outR);
     lastInL = 0;
     lastInR = 0;
