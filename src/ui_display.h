@@ -51,7 +51,7 @@ public:
     oled.ssd1306_command(0xDB);
     oled.ssd1306_command(0x20);
 
-    lastVolSeq = g_shared.volEventSeq.load(std::memory_order_acquire);
+    lastVolSeq = g_shared.volEventSeq.load();
     applyOrientationAndBrightness(false);
 
     if (g_sysCfg.bootLogoMs > 0) {
@@ -111,7 +111,7 @@ public:
     uint32_t now = millis();
 
     // Cek perubahan volume / mute dari HP (UAC2 Volume / Mute)
-    uint32_t vSeq = g_shared.volEventSeq.load(std::memory_order_acquire);
+    uint32_t vSeq = g_shared.volEventSeq.load();
     if (vSeq != lastVolSeq) {
       lastVolSeq = vSeq;
       volOverlayUntilMs = now + VOL_OVERLAY_MS;
@@ -173,8 +173,8 @@ public:
 
     uint32_t now = millis();
     if (volOverlayUntilMs != 0 && (int32_t)(volOverlayUntilMs - now) > 0) {
-      uint8_t pct   = g_shared.hostVolPct.load(std::memory_order_relaxed);
-      bool    muted = g_shared.hostMuted.load(std::memory_order_relaxed);
+      uint8_t pct   = g_shared.hostVolPct.load();
+      bool    muted = g_shared.hostMuted.load();
       drawFloatingVolume(pct, muted);
     }
 
@@ -247,12 +247,12 @@ private:
   }
 
   void drawMainScreen() {
-    bool active   = g_shared.streamActive.load(std::memory_order_relaxed);
-    bool muted    = g_shared.hostMuted.load(std::memory_order_relaxed);
-    bool testTone = g_shared.pcmTestTone.load(std::memory_order_relaxed);
-    uint8_t mode  = g_shared.dacOutputMode.load(std::memory_order_relaxed);
-    uint32_t sr   = testTone ? 48000U : g_shared.sampleRateHz.load(std::memory_order_relaxed);
-    uint32_t bd   = g_shared.bitDepth.load(std::memory_order_relaxed);
+    bool active   = g_shared.streamActive.load();
+    bool muted    = g_shared.hostMuted.load();
+    bool testTone = g_shared.pcmTestTone.load();
+    uint8_t mode  = g_shared.dacOutputMode.load();
+    uint32_t sr   = testTone ? 48000U : g_shared.sampleRateHz.load();
+    uint32_t bd   = g_shared.bitDepth.load();
     uint8_t pIdx  = (g_sysCfg.activePresetIdx < 5) ? g_sysCfg.activePresetIdx : 0;
 
     oled.setCursor(0, 0);
@@ -286,8 +286,8 @@ private:
 
     if (g_sysCfg.vuMeterEnabled) {
       uint32_t sens = g_sysCfg.vuSensitivityPct;
-      uint32_t vuL  = (g_shared.vuLeftMilli.load(std::memory_order_relaxed) * sens) / 100U;
-      uint32_t vuR  = (g_shared.vuRightMilli.load(std::memory_order_relaxed) * sens) / 100U;
+      uint32_t vuL  = (g_shared.vuLeftMilli.load() * sens) / 100U;
+      uint32_t vuR  = (g_shared.vuRightMilli.load() * sens) / 100U;
       if (vuL > 1000U) vuL = 1000U;
       if (vuR > 1000U) vuR = 1000U;
 
