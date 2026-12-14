@@ -1,4 +1,3 @@
-```cpp
 // src/config.h
 #pragma once
 #include <Arduino.h>
@@ -335,4 +334,3 @@ inline void initDefaultPresets(SystemConfig& sys, PresetSlot presets[5]) {
     initSingleDefaultPreset(i, presets[i]);
   }
 }
-```
