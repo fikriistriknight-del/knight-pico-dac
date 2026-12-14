@@ -1,4 +1,3 @@
-```cpp
 // src/KnightDAC.ino
 #include <Arduino.h>
 #include <I2S.h>
@@ -253,4 +252,3 @@ void __not_in_flash_func(loop1)() {
     g_pwm.write((int16_t)(outR >> 16));
   }
 }
-```
