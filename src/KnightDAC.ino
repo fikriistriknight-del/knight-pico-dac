@@ -1,3 +1,4 @@
+```cpp
 // src/KnightDAC.ino
 #include <Arduino.h>
 #include <I2S.h>
@@ -9,8 +10,12 @@
 #include "ui_display.h"
 #include "serial_ctrl.h"
 
+#ifndef PIN_PWM_AUDIO
+#define PIN_PWM_AUDIO 18
+#endif
+
 // ============================================================================
-// INSTANCE GLOBAL
+// INSTANCE GLOBAL LINTAS-CORE
 // ============================================================================
 SharedAudioState  g_shared;
 SystemConfig      g_sysCfg;
@@ -27,8 +32,8 @@ static SerialController g_serialCtrl;
 static DspEngine        g_dsp;
 
 // Dua Driver Audio: I2S (PCM5102A: GP9/10/11) & PWM (Pico Bawaan: GP18/19)
-static I2S          g_i2s(OUTPUT);
-static PWMAudio     g_pwm(18, true);
+static I2S      g_i2s(OUTPUT);
+static PWMAudio g_pwm(PIN_PWM_AUDIO, true);
 
 static volatile bool g_core0SetupDone = false;
 static volatile bool g_core1Ready     = false;
@@ -63,7 +68,7 @@ void setup() {
 void loop() {
   static uint32_t lastUiRefreshMs = 0;
 
-  // Pastikan antrean paket audio USB rutin dikuras dari Task Core 0
+  // Prioritaskan pengurasan FIFO TinyUSB Audio di awal setiap siklus Core 0
   uac2DrainRxTask();
 
   if (g_shared.recalcDspReq.exchange(false, std::memory_order_acquire)) {
@@ -71,11 +76,15 @@ void loop() {
   }
 
   g_serialCtrl.poll(g_ui);
+  uac2DrainRxTask();
+
   g_ui.updatePowerState();
   processFlashAutoSave();
+  uac2DrainRxTask();
 
   uint32_t now = millis();
-  uint32_t uiInterval = (g_shared.sampleRateHz.load(std::memory_order_relaxed) >= 96000U) ? 100U : 85U;
+  uint32_t curSr = g_shared.sampleRateHz.load(std::memory_order_relaxed);
+  uint32_t uiInterval = (curSr >= 96000U) ? 110U : 85U;
   if ((now - lastUiRefreshMs) >= uiInterval) {
     lastUiRefreshMs = now;
     uac2DrainRxTask();
@@ -97,14 +106,15 @@ void setup1() {
 }
 
 void __not_in_flash_func(loop1)() {
-  static uint8_t  activeMode   = 255;
-  static uint32_t activeSr     = 48000;
-  static int32_t  lastInL      = 0;
-  static int32_t  lastInR      = 0;
-  static uint8_t  toneIdx      = 0;
-  static uint16_t toneVuCnt    = 0;
-  static bool     primedStream = false;
-  static uint32_t lastSampleMs = 0;
+  static uint8_t  activeMode     = 255;
+  static uint32_t activeSr       = 48000;
+  static int32_t  lastInL        = 0;
+  static int32_t  lastInR        = 0;
+  static uint8_t  toneIdx        = 0;
+  static uint16_t toneVuCnt      = 0;
+  static bool     primedStream   = false;
+  static uint32_t lastSampleMs   = 0;
+  static uint16_t driftGuardTick = 0;
 
   bool     testToneOn  = g_shared.pcmTestTone.load(std::memory_order_acquire);
   uint8_t  desiredMode = g_shared.dacOutputMode.load(std::memory_order_acquire);
@@ -121,15 +131,17 @@ void __not_in_flash_func(loop1)() {
       g_i2s.setDATA(PIN_I2S_DIN);
       g_i2s.setBCLK(PIN_I2S_BCK);
       g_i2s.setBitsPerSample(32);
+      g_i2s.setBuffers(8, 256);
       g_i2s.begin(desiredSr);
     } else {
       g_pwm.setBuffers(8, 256);
       g_pwm.begin(desiredSr);
     }
 
-    activeMode   = desiredMode;
-    activeSr     = desiredSr;
-    primedStream = false;
+    activeMode     = desiredMode;
+    activeSr       = desiredSr;
+    primedStream   = false;
+    driftGuardTick = 0;
   }
 
   // Mode Tes Mandiri 1 kHz (berjalan di PCM I2S maupun PICO PWM)
@@ -162,15 +174,18 @@ void __not_in_flash_func(loop1)() {
   int32_t outL = 0, outR = 0;
 
   if (targetPlay) {
-    bool stalled = ((millis() - lastSampleMs) >= 35U);
+    uint32_t nowMs   = millis();
+    bool     stalled = ((nowMs - lastSampleMs) >= 45U);
 
-    // Bangun cadangan 32 frame (<1 ms) agar paket kecil 44.1 kHz langsung mengalir
+    // Target priming adaptif: 192 frame (~2 ms pada 96 kHz, ~4 ms pada 48 kHz)
+    uint32_t primeTarget = (activeSr >= 96000U) ? 192U : 96U;
+
     if (!primedStream) {
-      if (g_audioRing.available() >= 32) {
+      if (g_audioRing.available() >= primeTarget) {
         primedStream = true;
-        lastSampleMs = millis();
+        lastSampleMs = nowMs;
       } else if (!stalled) {
-        // Tetap suapkan sampel hening ke I2S/PWM agar DMA tidak mengalami underrun
+        // Suapkan sampel hening ke I2S/PWM agar DMA tetap sinkron selama priming
         if (activeMode == DAC_OUT_PCM_I2S) {
           g_i2s.write((int32_t)0);
           g_i2s.write((int32_t)0);
@@ -182,16 +197,31 @@ void __not_in_flash_func(loop1)() {
       }
     }
 
+    uint32_t availFrames = g_audioRing.available();
+
+    // Kompensasi clock drift jangka panjang tanpa Feedback EP:
+    // Jika buffer > 80% penuh, buang 1 sampel tiap 64 frame agar tidak meluap
+    if (primedStream && availFrames > ((AUDIO_RING_FRAMES * 4U) / 5U)) {
+      if ((++driftGuardTick & 0x3FU) == 0) {
+        StereoSample24 skipSample;
+        g_audioRing.pop(skipSample);
+      }
+    }
+
     StereoSample24 sample;
     if (primedStream && g_audioRing.pop(sample)) {
       lastInL = sample.l;
       lastInR = sample.r;
-      lastSampleMs = millis();
+      lastSampleMs = nowMs;
       g_dsp.processFrame(sample.l, sample.r, true, outL, outR);
+    } else if (primedStream && (nowMs - lastSampleMs) < 14U) {
+      // Penyembunyian jitter singkat (<14 ms) dengan peluruhan halus tanpa bunyi klik
+      lastInL = (lastInL * 254) >> 8;
+      lastInR = (lastInR * 254) >> 8;
+      g_dsp.processFrame(lastInL, lastInR, true, outL, outR);
     } else {
       primedStream = false;
-      if ((millis() - lastSampleMs) < 35U) {
-        // Jaga kestabilan clock I2S/PWM dengan sampel nol selama jitter singkat
+      if ((nowMs - lastSampleMs) < 45U) {
         if (activeMode == DAC_OUT_PCM_I2S) {
           g_i2s.write((int32_t)0);
           g_i2s.write((int32_t)0);
@@ -223,3 +253,4 @@ void __not_in_flash_func(loop1)() {
     g_pwm.write((int16_t)(outR >> 16));
   }
 }
+```
