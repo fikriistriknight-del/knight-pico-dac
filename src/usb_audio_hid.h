@@ -1,4 +1,3 @@
-```cpp
 // src/usb_audio_hid.h
 #pragma once
 #include <Arduino.h>
@@ -497,4 +496,3 @@ bool tud_audio_set_req_entity_cb(uint8_t rhport, tusb_control_request_t const* p
 }
 
 } // extern "C"
-```
