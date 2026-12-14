@@ -1,3 +1,5 @@
+
+```html
 <!-- index.html -->
 <!DOCTYPE html>
 <html lang="id">
@@ -171,7 +173,7 @@
       background: #ffffff;
       color: #000000;
     }
-    .badge.dirty {
+    .badge.saving {
       animation: badgeBlink 0.7s infinite ease-in-out;
     }
 
@@ -536,7 +538,7 @@
       <button class="btn btn-sm" id="btnRename">GANTI NAMA</button>
     </div>
     <div class="autosave-bar" id="autoSaveBar">
-      <span>AUTO-SAVE FLASH (10 DETIK DIAM)</span>
+      <span>AUTO-SAVE FLASH (ANTI-GLITCH)</span>
       <strong id="autoSaveStatus">TERSIMPAN</strong>
     </div>
     <div class="row-flex">
@@ -736,17 +738,7 @@
 <script>
 (() => {
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').then((reg) => {
-      reg.addEventListener('updatefound', () => {
-        const nw = reg.installing;
-        if (!nw) return;
-        nw.addEventListener('statechange', () => {
-          if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-            nw.postMessage({ type: 'SKIP_WAITING' });
-          }
-        });
-      });
-    }).catch(() => {});
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
 
   const EQ_CENTERS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
@@ -758,18 +750,19 @@
   let epOut = 0;
   let rxActive = false;
   let vuTimer = null;
+  let vuInFlight = false;
+  let vuSentAtMs = 0;
   let rxLineBuf = '';
   let lastUserTxMs = 0;
   let readErrStreak = 0;
   let uiConnectedState = null;
-  let flashBusy = false;
 
-  // Independen peak-hold untuk kanal L & R
-  let webPeakL = 0, webPeakHoldL = 0;
-  let webPeakR = 0, webPeakHoldR = 0;
+  // Timer peak-hold independen untuk kanal L dan R agar tidak saling menimpa
+  let webPeakL = 0, webPeakR = 0;
+  let webPeakHoldTL = 0, webPeakHoldTR = 0;
 
-  // Timer Auto-Save Debounce (10.0 detik setelah berhenti mengotak-atik)
-  const AUTO_SAVE_DELAY_MS = 10000;
+  // Timer Auto-Save Debounce (3.0 detik setelah berhenti mengotak-atik)
+  const AUTO_SAVE_DELAY_MS = 3000;
   let autoSaveTimer = null;
   let autoSaveTickTimer = null;
   let autoSaveDeadline = 0;
@@ -807,18 +800,6 @@
     t._tm = setTimeout(() => t.classList.remove('show'), 2500);
   }
 
-  function updatePresetBadge() {
-    const badge = $('badgePreset');
-    const slotNum = state.preset + 1;
-    if (state.dirty) {
-      badge.textContent = `SLOT ${slotNum} • UNSAVED`;
-      badge.classList.add('dirty');
-    } else {
-      badge.textContent = `SLOT ${slotNum}`;
-      badge.classList.remove('dirty');
-    }
-  }
-
   function setConnectionUi(connected) {
     if (uiConnectedState === connected) return;
     uiConnectedState = connected;
@@ -844,29 +825,12 @@
   }
 
   // ==========================================================================
-  // AUTO-SAVE DEBOUNCE 10 DETIK (DENGAN MUTEX FLASH)
+  // AUTO-SAVE DEBOUNCE (BEBAS GLITCH: TERTUNDA SAAT 96kHz SEDANG DIPUTAR)
   // ==========================================================================
-  async function commitSaveToFlash(slotNumber, statusLabel = 'TERSIMPAN') {
-    if (!device || !device.opened || flashBusy) return;
-    flashBusy = true;
-    clearTimeout(autoSaveTimer);
-    clearInterval(autoSaveTickTimer);
-    try {
-      await sendCmd(`SAVE ${slotNumber}`);
-      state.dirty = 0;
-      updatePresetBadge();
-      $('autoSaveBar').classList.remove('pending');
-      $('autoSaveStatus').textContent = statusLabel;
-    } finally {
-      flashBusy = false;
-    }
-  }
-
   function resetAutoSaveCountdown() {
     clearTimeout(autoSaveTimer);
     clearInterval(autoSaveTickTimer);
-    state.dirty = 1;
-    updatePresetBadge();
+    autoSaveTimer = null;
 
     const bar = $('autoSaveBar');
     const st  = $('autoSaveStatus');
@@ -878,27 +842,33 @@
 
     autoSaveDeadline = Date.now() + AUTO_SAVE_DELAY_MS;
     bar.classList.add('pending');
-    st.textContent = 'MENUNGGU 10.0s...';
+    st.textContent = 'MENUNGGU 3.0s...';
 
     autoSaveTickTimer = setInterval(() => {
       const rem = Math.max(0, autoSaveDeadline - Date.now());
       if (rem > 0) {
-        st.textContent = `SIMPAN ${(rem / 1000).toFixed(1)}s...`;
+        st.textContent = `SINKRON ${(rem / 1000).toFixed(1)}s...`;
       } else {
         clearInterval(autoSaveTickTimer);
       }
     }, 150);
 
     autoSaveTimer = setTimeout(() => {
-      commitSaveToFlash(state.preset + 1, 'TERSIMPAN OTOMATIS');
+      clearInterval(autoSaveTickTimer);
+      autoSaveTimer = null;
+      if (device && device.opened) {
+        // Mengirim AUTOSAVE agar firmware menyimpan ke flash tanpa memutus lagu yang sedang diputar
+        sendCmd(`AUTOSAVE ${state.preset + 1}`);
+        bar.classList.remove('pending');
+        st.textContent = 'DISINKRONKAN';
+      }
     }, AUTO_SAVE_DELAY_MS);
   }
 
   function markSavedImmediately(label = 'TERSIMPAN') {
     clearTimeout(autoSaveTimer);
     clearInterval(autoSaveTickTimer);
-    state.dirty = 0;
-    updatePresetBadge();
+    autoSaveTimer = null;
     $('autoSaveBar').classList.remove('pending');
     $('autoSaveStatus').textContent = label;
   }
@@ -914,6 +884,7 @@
       try {
         await device.transferOut(epOut, enc.encode(cmd + '\n'));
       } catch (e) {
+        if (isTelemetry) vuInFlight = false;
         console.warn('TX err:', e);
       }
     });
@@ -1250,32 +1221,8 @@
   window.addEventListener('resize', drawIemCurve);
 
   // ==========================================================================
-  // KONEKSI WEBUSB v7 (BEBAS HANG + VISIBILITY GUARD)
+  // KONEKSI WEBUSB (BEBAS HANG CONTROL TRANSFER + TIMEOUT & IN-FLIGHT GUARD)
   // ==========================================================================
-  function startVuPolling() {
-    clearInterval(vuTimer);
-    vuTimer = setInterval(() => {
-      if (
-        device &&
-        device.opened &&
-        !flashBusy &&
-        document.visibilityState === 'visible' &&
-        Date.now() - lastUserTxMs > 120
-      ) {
-        sendCmd('GET_VU', true);
-      }
-    }, 75);
-  }
-
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && device && device.opened) {
-      sendCmd('GET_STATE');
-      startVuPolling();
-    } else {
-      clearInterval(vuTimer);
-    }
-  });
-
   async function openTargetDevice(targetDev, silent = false) {
     try {
       if (!targetDev.opened) {
@@ -1329,6 +1276,7 @@
       device = targetDev;
       readErrStreak = 0;
       rxLineBuf = '';
+      vuInFlight = false;
       setConnectionUi(true);
       markSavedImmediately('TERHUBUNG');
       if (!silent) showToast('TERHUBUNG KE KNIGHT DAC');
@@ -1340,7 +1288,16 @@
         if (device && device.opened) sendCmd('GET_STATE');
       }, 300);
 
-      startVuPolling();
+      clearInterval(vuTimer);
+      vuTimer = setInterval(() => {
+        if (!device || !device.opened) return;
+        const now = Date.now();
+        if (now - lastUserTxMs <= 120) return;
+        if (vuInFlight && (now - vuSentAtMs) < 400) return;
+        vuInFlight = true;
+        vuSentAtMs = now;
+        sendCmd('GET_VU', true);
+      }, 85);
     } catch (err) {
       if (!silent) {
         const rawMsg = err?.message || 'DIBATALKAN';
@@ -1374,9 +1331,11 @@
 
   async function disconnectUsb(silent = false) {
     rxActive = false;
+    vuInFlight = false;
     clearInterval(vuTimer);
     clearTimeout(autoSaveTimer);
     clearInterval(autoSaveTickTimer);
+    autoSaveTimer = null;
     try {
       if (device && device.opened) {
         await device.releaseInterface(ifaceNum);
@@ -1437,6 +1396,7 @@
         }
       } catch (e) {
         readErrStreak++;
+        vuInFlight = false;
         if (!rxActive || !device || !device.opened || readErrStreak > 8) {
           if (rxActive) disconnectUsb(true);
           break;
@@ -1451,9 +1411,8 @@
     try {
       const msg = JSON.parse(line);
       if (msg.t === 'state') {
-        const keepLocalDirty = state.dirty ? 1 : 0;
+        const prevSr = state.sr;
         state = msg;
-        if (keepLocalDirty && autoSaveTimer) state.dirty = 1;
         if (!Array.isArray(state.eq) || state.eq.length < 10) {
           const padded = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
           if (Array.isArray(state.eq)) {
@@ -1463,7 +1422,9 @@
         }
         setConnectionUi(true);
         syncUiFromState();
+        if (prevSr !== state.sr) drawIemCurve();
       } else if (msg.t === 'vu') {
+        vuInFlight = false;
         if (device && device.opened) {
           setConnectionUi(true);
         }
@@ -1477,22 +1438,50 @@
     const pctL = Math.min(100, (v.l * sens) / 1000);
     const pctR = Math.min(100, (v.r * sens) / 1000);
 
-    if (pctL >= webPeakL) { webPeakL = pctL; webPeakHoldL = 10; }
-    else if (webPeakHoldL > 0) { webPeakHoldL--; }
-    else { webPeakL = Math.max(0, webPeakL - 4); }
+    if (pctL >= webPeakL) {
+      webPeakL = pctL;
+      webPeakHoldTL = 12;
+    } else if (webPeakHoldTL > 0) {
+      webPeakHoldTL--;
+    } else {
+      webPeakL = Math.max(0, webPeakL - 3.5);
+    }
 
-    if (pctR >= webPeakR) { webPeakR = pctR; webPeakHoldR = 10; }
-    else if (webPeakHoldR > 0) { webPeakHoldR--; }
-    else { webPeakR = Math.max(0, webPeakR - 4); }
+    if (pctR >= webPeakR) {
+      webPeakR = pctR;
+      webPeakHoldTR = 12;
+    } else if (webPeakHoldTR > 0) {
+      webPeakHoldTR--;
+    } else {
+      webPeakR = Math.max(0, webPeakR - 3.5);
+    }
 
     $('vuFillL').style.width = pctL.toFixed(1) + '%';
     $('vuFillR').style.width = pctR.toFixed(1) + '%';
     $('vuPeakL').style.left = Math.min(99, webPeakL).toFixed(1) + '%';
     $('vuPeakR').style.left = Math.min(99, webPeakR).toFixed(1) + '%';
 
+    if (v.sr && v.sr !== state.sr) {
+      state.sr = v.sr;
+      drawIemCurve();
+    }
+
     const srK = v.test ? '48.0' : (v.sr / 1000).toFixed(1);
     $('teleRate').textContent = `24B / ${srK}k`;
     $('teleGr').textContent = `-${(v.gr / 10).toFixed(1)} dB`;
+
+    // Refleksikan status penyimpanan flash asli dari firmware saat tidak sedang hitung mundur
+    if (!autoSaveTimer && typeof v.dirty !== 'undefined') {
+      const bar = $('autoSaveBar');
+      const st  = $('autoSaveStatus');
+      if (v.dirty) {
+        bar.classList.add('pending');
+        st.textContent = v.act ? 'TERTUNDA (SAAT PLAY)' : 'MENUNGGU SIMPAN...';
+      } else {
+        bar.classList.remove('pending');
+        st.textContent = 'TERSIMPAN';
+      }
+    }
 
     const badge = $('badgeStream');
     if (v.test) {
@@ -1521,7 +1510,7 @@
 
   function syncUiFromState() {
     $('teleCpu').textContent = `${state.cpu} MHz`;
-    updatePresetBadge();
+    $('badgePreset').textContent = `SLOT ${state.preset + 1}`;
     $('inpPresetName').value = state.names[state.preset] || '';
 
     document.querySelectorAll('.preset-btn').forEach((b, i) => {
@@ -1599,19 +1588,16 @@
   $('btnConnect').onclick = connectUsb;
 
   document.querySelectorAll('.preset-btn').forEach((btn) => {
-    btn.onclick = async () => {
+    btn.onclick = () => {
       const idx = parseInt(btn.dataset.slot, 10);
-      state.preset = idx;
-      syncUiFromState();
-      await sendCmd('P' + (idx + 1));
-      await sleepMs(60);
-      await sendCmd('GET_STATE');
-      markSavedImmediately('DIMUAT');
+      sendCmd('P' + (idx + 1));
+      setTimeout(() => sendCmd('GET_STATE'), 45);
+      resetAutoSaveCountdown();
       showToast('MEMUAT ' + (state.names[idx] || 'P' + (idx + 1)));
     };
   });
 
-  $('btnRename').onclick = async () => {
+  $('btnRename').onclick = () => {
     const raw = $('inpPresetName').value
       .trim()
       .toUpperCase()
@@ -1623,58 +1609,40 @@
       return;
     }
     const slot = state.preset + 1;
-    state.names[state.preset] = raw;
-    syncUiFromState();
-    await sendCmd(`NAME ${slot} ${raw}`);
-    await sleepMs(60);
-    await sendCmd('GET_STATE');
+    $('inpPresetName').value = raw;
+    sendCmd(`NAME ${slot} ${raw}`);
+    setTimeout(() => sendCmd('GET_STATE'), 45);
     resetAutoSaveCountdown();
     showToast(`NAMA SLOT ${slot} DIPERBARUI`);
   };
 
-  $('btnSaveFlash').onclick = async () => {
-    await commitSaveToFlash(state.preset + 1, 'TERSIMPAN');
+  $('btnSaveFlash').onclick = () => {
+    sendCmd(`SAVE ${state.preset + 1}`);
+    markSavedImmediately('TERSIMPAN');
     showToast(`TERSIMPAN KE FLASH SLOT ${state.preset + 1}`);
   };
 
-  $('btnDeletePreset').onclick = async () => {
+  $('btnDeletePreset').onclick = () => {
     const slot = state.preset + 1;
-    const slotName = state.names[state.preset] || `SLOT ${slot}`;
-    if (!window.confirm(`Hapus dan kembalikan ${slotName} ke setelan default?`)) return;
-    flashBusy = true;
-    try {
-      await sendCmd(`DEL ${slot}`);
-      await sleepMs(120);
-      await sendCmd('GET_STATE');
-      markSavedImmediately('DIHAPUS KE DEFAULT');
-      showToast(`SLOT ${slot} DIHAPUS KE DEFAULT`);
-    } finally {
-      flashBusy = false;
-    }
+    sendCmd(`DEL ${slot}`);
+    setTimeout(() => sendCmd('GET_STATE'), 60);
+    markSavedImmediately('DIHAPUS KE DEFAULT');
+    showToast(`SLOT ${slot} DIHAPUS KE DEFAULT`);
   };
 
-  $('btnResetAll').onclick = async () => {
-    if (!window.confirm('Reset SEMUA 5 slot preset dan pengaturan ke pabrik?')) return;
-    flashBusy = true;
-    try {
-      await sendCmd('RESET');
-      await sleepMs(160);
-      await sendCmd('GET_STATE');
-      markSavedImmediately('SEMUA DIRESET');
-      showToast('SEMUA PRESET DIRESET');
-    } finally {
-      flashBusy = false;
-    }
+  $('btnResetAll').onclick = () => {
+    sendCmd('RESET');
+    setTimeout(() => sendCmd('GET_STATE'), 70);
+    markSavedImmediately('SEMUA DIRESET');
+    showToast('SEMUA PRESET DIRESET');
   };
 
   $('btnExportJson').onclick = () => {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = url;
+    a.href = URL.createObjectURL(blob);
     a.download = 'knight-dac-10band-backup.json';
     a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
     showToast('BACKUP JSON DIUNDUH');
   };
 
@@ -1682,7 +1650,6 @@
   $('fileImport').onchange = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    flashBusy = true;
     try {
       const data = JSON.parse(await file.text());
       state = { ...state, ...data };
@@ -1732,15 +1699,13 @@
 
       for (const cmd of restoreCmds) {
         await sendCmd(cmd);
-        await sleepMs(35);
+        await sleepMs(18);
       }
       await sendCmd('GET_STATE');
       resetAutoSaveCountdown();
       showToast('RESTORE JSON DITERAPKAN');
     } catch (_) {
       showToast('FILE JSON TIDAK VALID');
-    } finally {
-      flashBusy = false;
     }
     e.target.value = '';
   };
@@ -1966,3 +1931,4 @@
 </script>
 </body>
 </html>
+```
