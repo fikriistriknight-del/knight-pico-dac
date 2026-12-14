@@ -1,3 +1,4 @@
+```cpp
 // src/ui_display.h
 #pragma once
 #include <Arduino.h>
@@ -5,6 +6,9 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 #include "config.h"
+
+// Deklarasi pendahuluan agar pengurasan paket USB Audio tetap berjalan selama splash screen
+void uac2DrainRxTask();
 
 class DisplayUi {
 public:
@@ -31,8 +35,9 @@ public:
     Wire.setSDA(PIN_OLED_SDA);
     Wire.setSCL(PIN_OLED_SCL);
     Wire.begin();
-    // I2C 400 kHz (Fast Mode) agar transfer layar cepat & tidak memblokir USB Audio
-    Wire.setClock(400000);
+    // I2C 800 kHz (Fast Mode Plus) memangkas durasi kirim 1024 byte layar menjadi ~12 ms
+    // sehingga Core 0 tidak pernah menahan antrean USB Audio 96 kHz
+    Wire.setClock(800000);
 
     oledReady = oled.begin(SSD1306_SWITCHCAPVCC, OLED_I2C_ADDR);
     if (!oledReady) {
@@ -61,6 +66,7 @@ public:
 
       uint32_t splashStart = millis();
       while ((uint32_t)(millis() - splashStart) < g_sysCfg.bootLogoMs) {
+        uac2DrainRxTask();
         delay(2);
       }
     }
@@ -337,3 +343,4 @@ private:
     }
   }
 };
+```
