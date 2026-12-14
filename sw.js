@@ -1,74 +1,81 @@
-// sw.js — Service Worker Offline & Auto-Update untuk KNIGHT DAC // RP2040
-const CACHE_NAME = 'knight-dac-v7-10band';
-const CORE_ASSETS = [
+```javascript
+// sw.js - Service Worker PWA untuk KNIGHT DAC // RP2040 WebUSB Controller
+const CACHE_NAME = 'knight-dac-rp2040-v3';
+
+// Daftar aset inti aplikasi kontrol WebUSB yang disimpan untuk akses offline
+const PRECACHE_ASSETS = [
   './',
   './index.html',
   './manifest.json'
 ];
 
-// 1. INSTALL: Simpan aset inti ke cache tanpa gagal meski file diunggah bertahap
+// Tahap Instalasi: simpan seluruh aset inti ke Cache Storage & aktifkan segera
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then(async (cache) => {
-      await Promise.allSettled(
-        CORE_ASSETS.map((url) =>
-          fetch(url, { cache: 'no-store' }).then((res) => {
-            if (res && res.ok) return cache.put(url, res);
-          })
-        )
-      );
-    })
+    caches.open(CACHE_NAME)
+      .then((cache) => cache.addAll(PRECACHE_ASSETS))
+      .then(() => self.skipWaiting())
   );
-  self.skipWaiting();
 });
 
-// 2. ACTIVATE: Bersihkan cache versi lama & ambil kendali tab aktif
+// Tahap Aktivasi: bersihkan cache versi lama agar pembaruan UI langsung diterapkan
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys
-          .filter((key) => key !== CACHE_NAME)
-          .map((oldKey) => caches.delete(oldKey))
+    caches.keys()
+      .then((cacheNames) =>
+        Promise.all(
+          cacheNames
+            .filter((name) => name !== CACHE_NAME)
+            .map((oldName) => caches.delete(oldName))
+        )
       )
-    ).then(() => self.clients.claim())
+      .then(() => self.clients.claim())
   );
 });
 
-// 3. MESSAGE: Terima sinyal pembaruan langsung dari index.html
-self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'SKIP_WAITING') {
-    self.skipWaiting();
-  }
-});
-
-// 4. FETCH: Network-First untuk pembaruan terbaru, otomatis jatuh ke Cache saat offline
+// Tahap Fetch: strategi Network-First dengan fallback Cache untuk dukungan offline penuh
 self.addEventListener('fetch', (event) => {
-  const req = event.request;
-  if (req.method !== 'GET') return;
+  const { request } = event;
 
-  const url = new URL(req.url);
+  // Abaikan metode selain GET (misalnya POST)
+  if (request.method !== 'GET') return;
+
+  const url = new URL(request.url);
+
+  // Hanya tangani permintaan dari origin yang sama (abaikan ekstensi browser / CDN luar)
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(
-    fetch(req)
-      .then((networkRes) => {
-        if (networkRes && networkRes.ok) {
-          const copy = networkRes.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+    fetch(request)
+      .then((networkResponse) => {
+        // Perbarui salinan cache jika respons jaringan valid
+        if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
+          const responseClone = networkResponse.clone();
+          caches.open(CACHE_NAME).then((cache) => {
+            cache.put(request, responseClone);
+          });
         }
-        return networkRes;
+        return networkResponse;
       })
       .catch(async () => {
-        const cached = await caches.match(req, { ignoreSearch: true });
-        if (cached) return cached;
-        if (req.mode === 'navigate') {
-          return caches.match('./index.html');
+        // Jika offline, ambil dari Cache Storage
+        const cachedResponse = await caches.match(request);
+        if (cachedResponse) {
+          return cachedResponse;
         }
-        return new Response('OFFLINE', {
+
+        // Fallback ke index.html untuk permintaan navigasi halaman PWA
+        if (request.mode === 'navigate') {
+          const fallbackHtml = await caches.match('./index.html');
+          if (fallbackHtml) return fallbackHtml;
+        }
+
+        return new Response('Offline - Aset tidak ditemukan di cache.', {
           status: 503,
-          statusText: 'Service Unavailable'
+          statusText: 'Service Unavailable',
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' }
         });
       })
   );
 });
+```
