@@ -104,7 +104,7 @@ static inline BiquadCoefsQ30 calcLowPassCoefs(double freqHz, double sampleRate, 
 // Dijalankan eksklusif di Core 0 agar Core 1 tidak pernah terbebani FPU
 inline void publishDapConfigToCore1(const DapConfig& cfg, uint32_t sr = 0) {
   if (sr == 0) {
-    sr = g_shared.sampleRateHz.load(std::memory_order_acquire);
+    sr = g_shared.sampleRateHz.load();
     if (sr == 0) sr = 48000;
   }
 
@@ -159,12 +159,12 @@ inline void publishDapConfigToCore1(const DapConfig& cfg, uint32_t sr = 0) {
   prep.fadeStepQ16 = (int32_t)(65536.0 / fadeSamples);
   if (prep.fadeStepQ16 < 1) prep.fadeStepQ16 = 1;
 
-  uint32_t base = g_shared.cfgSeq.load(std::memory_order_relaxed) & ~1U;
-  g_shared.cfgSeq.store(base + 1U, std::memory_order_release);
+  uint32_t base = g_shared.cfgSeq.load() & ~1U;
+  g_shared.cfgSeq.store(base + 1U);
   __dmb();
   g_dspStagingCopy = prep;
   __dmb();
-  g_shared.cfgSeq.store(base + 2U, std::memory_order_release);
+  g_shared.cfgSeq.store(base + 2U);
 }
 
 // Transposed Direct Form II dengan akumulator int64_t Q30 penuh tanpa pemotongan bit state:
@@ -253,12 +253,12 @@ public:
       currentSampleRate = sr;
     }
 
-    uint32_t seq = g_shared.cfgSeq.load(std::memory_order_acquire);
+    uint32_t seq = g_shared.cfgSeq.load();
     if (seq == lastSeq || (seq & 1U)) return;
 
     DspPreparedParams snap = g_dspStagingCopy;
     __dmb();
-    if (g_shared.cfgSeq.load(std::memory_order_acquire) != seq) return;
+    if (g_shared.cfgSeq.load() != seq) return;
 
     p = snap;
     lastSeq = seq;
@@ -428,9 +428,9 @@ private:
       if (lMilli > 1000) lMilli = 1000;
       if (rMilli > 1000) rMilli = 1000;
 
-      g_shared.vuLeftMilli.store(lMilli, std::memory_order_relaxed);
-      g_shared.vuRightMilli.store(rMilli, std::memory_order_relaxed);
-      g_shared.limiterGr01dB.store(limLastGr01dB, std::memory_order_relaxed);
+      g_shared.vuLeftMilli.store(lMilli);
+      g_shared.vuRightMilli.store(rMilli);
+      g_shared.limiterGr01dB.store(limLastGr01dB);
 
       vuPeakL = (vuPeakL * 3) >> 2;
       vuPeakR = (vuPeakR * 3) >> 2;
