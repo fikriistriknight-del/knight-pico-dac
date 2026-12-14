@@ -1,57 +1,74 @@
-const CACHE_NAME = 'knight-dac-mono-v6';
-const ASSETS = [
+// sw.js — Service Worker Offline & Auto-Update untuk KNIGHT DAC // RP2040
+const CACHE_NAME = 'knight-dac-v7-10band';
+const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.json'
 ];
-const NETWORK_TIMEOUT_MS = 2500;
 
+// 1. INSTALL: Simpan aset inti ke cache tanpa gagal meski file diunggah bertahap
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS))
+    caches.open(CACHE_NAME).then(async (cache) => {
+      await Promise.allSettled(
+        CORE_ASSETS.map((url) =>
+          fetch(url, { cache: 'no-store' }).then((res) => {
+            if (res && res.ok) return cache.put(url, res);
+          })
+        )
+      );
+    })
   );
   self.skipWaiting();
 });
 
+// 2. ACTIVATE: Bersihkan cache versi lama & ambil kendali tab aktif
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
       Promise.all(
-        keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))
+        keys
+          .filter((key) => key !== CACHE_NAME)
+          .map((oldKey) => caches.delete(oldKey))
       )
-    )
+    ).then(() => self.clients.claim())
   );
-  self.clients.claim();
 });
 
-function fetchWithTimeout(request, ms) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), ms);
-  return fetch(request, { signal: controller.signal }).finally(() => clearTimeout(timer));
-}
+// 3. MESSAGE: Terima sinyal pembaruan langsung dari index.html
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
 
+// 4. FETCH: Network-First untuk pembaruan terbaru, otomatis jatuh ke Cache saat offline
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET') return;
+  const req = event.request;
+  if (req.method !== 'GET') return;
 
-  const url = new URL(event.request.url);
+  const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(
-    fetchWithTimeout(event.request, NETWORK_TIMEOUT_MS)
-      .then((res) => {
-        if (res && res.status === 200) {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+    fetch(req)
+      .then((networkRes) => {
+        if (networkRes && networkRes.ok) {
+          const copy = networkRes.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
         }
-        return res;
+        return networkRes;
       })
       .catch(async () => {
-        const cached = await caches.match(event.request, { ignoreSearch: true });
+        const cached = await caches.match(req, { ignoreSearch: true });
         if (cached) return cached;
-        if (event.request.mode === 'navigate') {
+        if (req.mode === 'navigate') {
           return caches.match('./index.html');
         }
-        return new Response('Offline', { status: 503, statusText: 'Offline' });
+        return new Response('OFFLINE', {
+          status: 503,
+          statusText: 'Service Unavailable'
+        });
       })
   );
 });
