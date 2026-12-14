@@ -1,4 +1,3 @@
-```cpp
 // src/serial_ctrl.h
 #pragma once
 #include <Arduino.h>
@@ -557,4 +556,3 @@ private:
     sendLine(io, isWeb, "STATUS | HELP");
   }
 };
-```
