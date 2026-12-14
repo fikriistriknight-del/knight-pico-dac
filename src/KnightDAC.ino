@@ -55,7 +55,7 @@ __not_in_flash("kSine1kTable") static const int32_t kSine1kTable[48] = {
 // ============================================================================
 void setup() {
   loadAllFromFlash();
-  g_shared.dacOutputMode.store(g_sysCfg.dacOutputMode, std::memory_order_release);
+  g_shared.dacOutputMode.store(g_sysCfg.dacOutputMode);
 
   // Izinkan Core 1 langsung menginisialisasi mesin audio sebelum USB & logo boot berjalan
   g_core0SetupDone = true;
@@ -71,8 +71,8 @@ void loop() {
   // Prioritaskan pengurasan FIFO TinyUSB Audio di awal setiap siklus Core 0
   uac2DrainRxTask();
 
-  if (g_shared.recalcDspReq.exchange(false, std::memory_order_acquire)) {
-    publishDapConfigToCore1(g_activeDap, g_shared.sampleRateHz.load(std::memory_order_acquire));
+  if (g_shared.recalcDspReq.exchange(false)) {
+    publishDapConfigToCore1(g_activeDap, g_shared.sampleRateHz.load());
   }
 
   g_serialCtrl.poll(g_ui);
@@ -83,7 +83,7 @@ void loop() {
   uac2DrainRxTask();
 
   uint32_t now = millis();
-  uint32_t curSr = g_shared.sampleRateHz.load(std::memory_order_relaxed);
+  uint32_t curSr = g_shared.sampleRateHz.load();
   uint32_t uiInterval = (curSr >= 96000U) ? 110U : 85U;
   if ((now - lastUiRefreshMs) >= uiInterval) {
     lastUiRefreshMs = now;
@@ -116,9 +116,9 @@ void __not_in_flash_func(loop1)() {
   static uint32_t lastSampleMs   = 0;
   static uint16_t driftGuardTick = 0;
 
-  bool     testToneOn  = g_shared.pcmTestTone.load(std::memory_order_acquire);
-  uint8_t  desiredMode = g_shared.dacOutputMode.load(std::memory_order_acquire);
-  uint32_t desiredSr   = testToneOn ? 48000U : g_shared.sampleRateHz.load(std::memory_order_acquire);
+  bool     testToneOn  = g_shared.pcmTestTone.load();
+  uint8_t  desiredMode = g_shared.dacOutputMode.load();
+  uint32_t desiredSr   = testToneOn ? 48000U : g_shared.sampleRateHz.load();
 
   if (desiredMode != activeMode || desiredSr != activeSr) {
     if (activeMode == DAC_OUT_PCM_I2S) {
@@ -158,17 +158,17 @@ void __not_in_flash_func(loop1)() {
     }
 
     if ((++toneVuCnt & 0x1FFU) == 0) {
-      g_shared.vuLeftMilli.store(250, std::memory_order_relaxed);
-      g_shared.vuRightMilli.store(250, std::memory_order_relaxed);
+      g_shared.vuLeftMilli.store(250);
+      g_shared.vuRightMilli.store(250);
     }
     return;
   }
 
   g_dsp.syncParameters(activeSr);
 
-  bool streamOn   = g_shared.streamActive.load(std::memory_order_acquire);
-  bool hostMute   = g_shared.hostMuted.load(std::memory_order_acquire);
-  bool flashMute  = g_shared.flashSyncMute.load(std::memory_order_acquire);
+  bool streamOn   = g_shared.streamActive.load();
+  bool hostMute   = g_shared.hostMuted.load();
+  bool flashMute  = g_shared.flashSyncMute.load();
   bool targetPlay = streamOn && !hostMute && !flashMute;
 
   int32_t outL = 0, outR = 0;
