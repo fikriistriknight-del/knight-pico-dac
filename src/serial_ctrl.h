@@ -1,3 +1,4 @@
+```cpp
 // src/serial_ctrl.h
 #pragma once
 #include <Arduino.h>
@@ -16,6 +17,7 @@ public:
     Serial.begin(115200);
   }
 
+  // Memeriksa perintah masuk dari USB CDC Serial maupun WebUSB Vendor Endpoint
   void poll(DisplayUi& ui) {
     while (Serial.available() > 0) {
       char c = (char)Serial.read();
@@ -24,6 +26,7 @@ public:
           _cdcBuf[_cdcLen] = '\0';
           processLine(_cdcBuf, ui, Serial, false);
           _cdcLen = 0;
+          uac2DrainRxTask();
         }
       } else if (_cdcLen < sizeof(_cdcBuf) - 1) {
         _cdcBuf[_cdcLen++] = c;
@@ -37,6 +40,7 @@ public:
           _webBuf[_webLen] = '\0';
           processLine(_webBuf, ui, g_usbWeb, true);
           _webLen = 0;
+          uac2DrainRxTask();
         }
       } else if (_webLen < sizeof(_webBuf) - 1) {
         _webBuf[_webLen++] = c;
@@ -64,6 +68,7 @@ private:
     }
   }
 
+  // Mengurai angka desimal dB (contoh: "+5.5" atau "-12.0") menjadi satuan 0.1 dB integer
   static int16_t parseDb01(const char* s) {
     if (!s) return 0;
     while (*s == ' ' || *s == '\t') s++;
@@ -113,6 +118,7 @@ private:
 
     const char* cmd = tok[0];
 
+    // Telemetri JSON untuk PWA WebUSB
     if (strcmp(cmd, "GET_STATE") == 0) {
       sendFullStateJson(io, isWeb);
       return;
@@ -122,6 +128,7 @@ private:
       return;
     }
 
+    // Bantuan & Status Teks
     if (strcmp(cmd, "HELP") == 0 || strcmp(cmd, "?") == 0) {
       printHelp(io, isWeb);
       return;
@@ -131,6 +138,7 @@ private:
       return;
     }
 
+    // Manajemen 5 Slot Preset Flash
     if (strlen(cmd) == 2 && cmd[0] == 'P' && cmd[1] >= '1' && cmd[1] <= '5') {
       loadPresetSlot((uint8_t)(cmd[1] - '1'), ui, io, isWeb);
       return;
@@ -138,6 +146,16 @@ private:
     if (strcmp(cmd, "LOAD") == 0 && nTok >= 2) {
       int idx = atoi(tok[1]) - 1;
       if (idx >= 0 && idx < 5) loadPresetSlot((uint8_t)idx, ui, io, isWeb);
+      return;
+    }
+    if (strcmp(cmd, "AUTOSAVE") == 0) {
+      int idx = (nTok >= 2) ? (atoi(tok[1]) - 1) : (int)g_sysCfg.activePresetIdx;
+      if (idx >= 0 && idx < 5) {
+        syncAutoSaveSlot((uint8_t)idx);
+        char out[56];
+        snprintf(out, sizeof(out), "OK: Auto-save disinkronkan (%s)", g_presets[idx].name);
+        sendLine(io, isWeb, out);
+      }
       return;
     }
     if (strcmp(cmd, "SAVE") == 0) {
@@ -206,6 +224,7 @@ private:
       return;
     }
 
+    // Pemilihan Jalur Output DAC & Nada Uji 1 kHz
     if (strcmp(cmd, "OUT") == 0 && nTok >= 2) {
       if (strcmp(tok[1], "PCM") == 0 || strcmp(tok[1], "I2S") == 0) {
         g_sysCfg.dacOutputMode = DAC_OUT_PCM_I2S;
@@ -230,6 +249,7 @@ private:
       return;
     }
 
+    // Pengaturan Layar OLED & VU Meter
     if (strcmp(cmd, "VU") == 0 && nTok >= 2) {
       g_sysCfg.vuMeterEnabled = isOnStr(tok[1]);
       markUiConfigDirty();
@@ -301,6 +321,7 @@ private:
       return;
     }
 
+    // Equalizer Parametrik 10-Band
     if (strcmp(cmd, "EQ") == 0 && nTok >= 2) {
       if (strcmp(tok[1], "FLAT") == 0 || strcmp(tok[1], "RESET") == 0) {
         for (int i = 0; i < EQ_BAND_COUNT; i++) g_activeDap.eqGain01dB[i] = 0;
@@ -328,6 +349,7 @@ private:
       return;
     }
 
+    // Modul DSP Audio (Bit-Perfect, Pre-Amp, Balance, Crossfeed, Night, Limiter, Fade)
     if (strcmp(cmd, "BYP") == 0 && nTok >= 2) {
       g_activeDap.bitPerfectBypass = isOnStr(tok[1]);
       commitDapChange(ui);
@@ -461,7 +483,7 @@ private:
   }
 
   void sendFullStateJson(Stream& io, bool isWeb) {
-    char json[640];
+    char json[680];
     snprintf(json, sizeof(json),
       "{\"t\":\"state\",\"cpu\":%lu,\"sr\":%lu,\"out\":%u,\"test\":%d,\"preset\":%u,\"dirty\":%d,"
       "\"names\":[\"%s\",\"%s\",\"%s\",\"%s\",\"%s\"],"
@@ -524,7 +546,7 @@ private:
 
   void printHelp(Stream& io, bool isWeb) {
     sendLine(io, isWeb, "=== PERINTAH CADANGAN KNIGHT DAC ===");
-    sendLine(io, isWeb, "P1..P5 | SAVE [1..5] | DEL [1..5] | NAME <1..5> <NAMA> | RESET");
+    sendLine(io, isWeb, "P1..P5 | SAVE [1..5] | AUTOSAVE [1..5] | DEL [1..5] | NAME <1..5> <NAMA> | RESET");
     sendLine(io, isWeb, "EQ b1..b10 | EQB <1..10> <dB> | EQ ON/OFF/FLAT");
     sendLine(io, isWeb, "BYP ON/OFF | PRE <-24..24> | BAL <-6..6>");
     sendLine(io, isWeb, "CF <10..100/OFF> | NIGHT <10..100/OFF>");
@@ -535,3 +557,4 @@ private:
     sendLine(io, isWeb, "STATUS | HELP");
   }
 };
+```
