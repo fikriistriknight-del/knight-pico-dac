@@ -1,4 +1,3 @@
-```javascript
 // sw.js - Service Worker PWA untuk KNIGHT DAC // RP2040 WebUSB Controller
 const CACHE_NAME = 'knight-dac-rp2040-v3';
 
@@ -78,4 +77,3 @@ self.addEventListener('fetch', (event) => {
       })
   );
 });
-```
