@@ -1,4 +1,3 @@
-```cpp
 // src/ui_display.h
 #pragma once
 #include <Arduino.h>
@@ -343,4 +342,3 @@ private:
     }
   }
 };
-```
