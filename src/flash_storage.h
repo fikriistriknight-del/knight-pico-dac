@@ -1,3 +1,4 @@
+```cpp
 // src/flash_storage.h
 #pragma once
 #include <Arduino.h>
@@ -68,6 +69,7 @@ inline void saveAllToFlashNow() {
     return;
   }
 
+  // Simpan manual saat streaming tetap dilindungi soft-mute singkat agar bebas bunyi pop
   bool isStreaming = g_shared.streamActive.load(std::memory_order_acquire);
   if (isStreaming) {
     g_shared.flashSyncMute.store(true, std::memory_order_release);
@@ -81,6 +83,22 @@ inline void saveAllToFlashNow() {
     g_shared.flashSyncMute.store(false, std::memory_order_release);
   }
   clearConfigDirty();
+}
+
+// Dipanggil oleh perintah AUTOSAVE dari WebUSB: simpan langsung jika hening,
+// atau tunda tanpa jeda suara jika musik (terutama 96 kHz) sedang diputar
+inline void syncAutoSaveSlot(uint8_t idx) {
+  if (idx < 5) {
+    g_sysCfg.activePresetIdx = idx;
+    g_presets[idx].dap = g_activeDap;
+  }
+  s_dspDirty = true;
+  // Setel timestamp mundur melampaui FLASH_SAVE_DELAY agar langsung disimpan begitu musik berhenti
+  s_lastKnobChangeMs = millis() - FLASH_SAVE_DELAY;
+
+  if (!g_shared.streamActive.load(std::memory_order_acquire)) {
+    saveAllToFlashNow();
+  }
 }
 
 inline void deletePresetSlotNow(uint8_t idx) {
@@ -123,12 +141,12 @@ inline void processFlashAutoSave() {
   if (!s_dspDirty && !s_uiDirty) return;
   if ((millis() - s_lastKnobChangeMs) < FLASH_SAVE_DELAY) return;
 
-  // Jika hanya pengaturan layar/UI yang berubah, tunggu sampai musik berhenti agar audio tidak terputus
-  if (!s_dspDirty && s_uiDirty) {
-    if (g_shared.streamActive.load(std::memory_order_acquire)) {
-      return;
-    }
+  // Jangan pernah melakukan penghapusan/penulisan Flash saat USB Audio sedang aktif
+  // agar eksekusi XIP Flash tidak menyebabkan putus-putus pada aliran 96 kHz
+  if (g_shared.streamActive.load(std::memory_order_acquire)) {
+    return;
   }
 
   saveAllToFlashNow();
 }
+```
