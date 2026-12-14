@@ -1,4 +1,3 @@
-```cpp
 // src/flash_storage.h
 #pragma once
 #include <Arduino.h>
@@ -149,4 +148,3 @@ inline void processFlashAutoSave() {
 
   saveAllToFlashNow();
 }
-```
