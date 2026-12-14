@@ -776,6 +776,16 @@
   const dec = new TextDecoder();
   const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 
+  function withTimeout(promise, ms, errMsg) {
+    return new Promise((resolve, reject) => {
+      const tm = setTimeout(() => reject(new Error(errMsg)), ms);
+      promise.then(
+        (val) => { clearTimeout(tm); resolve(val); },
+        (err) => { clearTimeout(tm); reject(err); }
+      );
+    });
+  }
+
   function showToast(msg) {
     const t = $('toast');
     t.textContent = msg;
@@ -1200,15 +1210,15 @@
   window.addEventListener('resize', drawIemCurve);
 
   // ==========================================================================
-  // KONEKSI WEBUSB (ANTI-BENTROK TAB TERSEMBUNYI & RETRY CLAIM)
+  // KONEKSI WEBUSB v6 (BEBAS HANG CONTROL TRANSFER 0x22 + TIMEOUT GUARD)
   // ==========================================================================
   async function openTargetDevice(targetDev, silent = false) {
     try {
       if (!targetDev.opened) {
-        await targetDev.open();
+        await withTimeout(targetDev.open(), 2000, 'TIMEOUT BUKA USB');
       }
-      if (targetDev.configuration === null) {
-        await targetDev.selectConfiguration(1);
+      if (targetDev.configuration === null || targetDev.configuration.configurationValue !== 1) {
+        await withTimeout(targetDev.selectConfiguration(1), 2000, 'TIMEOUT KONFIGURASI USB');
       }
 
       let found = false;
@@ -1237,30 +1247,24 @@
       if (!found) throw new Error('Endpoint WebUSB tidak ditemukan');
 
       try {
-        await targetDev.claimInterface(ifaceNum);
-      } catch (claimErr) {
+        await withTimeout(targetDev.claimInterface(ifaceNum), 2000, 'TIMEOUT CLAIM IF');
+      } catch (_) {
         try { await targetDev.close(); } catch (_) {}
         await sleepMs(160);
-        await targetDev.open();
-        if (targetDev.configuration === null) {
-          await targetDev.selectConfiguration(1);
+        await withTimeout(targetDev.open(), 2000, 'TIMEOUT RE-OPEN USB');
+        if (targetDev.configuration === null || targetDev.configuration.configurationValue !== 1) {
+          await withTimeout(targetDev.selectConfiguration(1), 2000, 'TIMEOUT KONFIGURASI USB');
         }
-        await targetDev.claimInterface(ifaceNum);
+        await withTimeout(targetDev.claimInterface(ifaceNum), 2000, 'claimInterface gagal');
       }
 
       if (altSetting !== 0) {
-        await targetDev.selectAlternateInterface(ifaceNum, altSetting);
+        await withTimeout(targetDev.selectAlternateInterface(ifaceNum, altSetting), 1500, 'TIMEOUT ALT IF');
       }
-      await targetDev.controlTransferOut({
-        requestType: 'vendor',
-        recipient: 'interface',
-        request: 0x22,
-        value: 0x01,
-        index: ifaceNum
-      });
 
       device = targetDev;
       readErrStreak = 0;
+      rxLineBuf = '';
       setConnectionUi(true);
       markSavedImmediately('TERHUBUNG');
       if (!silent) showToast('TERHUBUNG KE KNIGHT DAC');
@@ -1268,6 +1272,10 @@
       rxActive = true;
       readLoop();
       sendCmd('GET_STATE');
+      setTimeout(() => {
+        if (device && device.opened) sendCmd('GET_STATE');
+      }, 300);
+
       clearInterval(vuTimer);
       vuTimer = setInterval(() => {
         if (device && device.opened && Date.now() - lastUserTxMs > 120) {
@@ -1278,7 +1286,7 @@
       if (!silent) {
         const rawMsg = err?.message || 'DIBATALKAN';
         const friendlyMsg = rawMsg.includes('claimInterface')
-          ? `IF#${ifaceNum} DIKUNCI TAB LAIN / BITCHORD`
+          ? `IF#${ifaceNum} DIKUNCI TAB LAIN / APLIKASI AUDIO`
           : rawMsg;
         showToast('GAGAL: ' + friendlyMsg);
       }
@@ -1300,7 +1308,8 @@
       const picked = await navigator.usb.requestDevice({ filters: [{ vendorId: 0x2E8A }] });
       await openTargetDevice(picked, false);
     } catch (err) {
-      showToast('GAGAL: ' + (err.message || 'DIBATALKAN'));
+      const msg = err?.name === 'NotFoundError' ? 'DIBATALKAN' : (err?.message || 'DIBATALKAN');
+      showToast('GAGAL: ' + msg);
     }
   }
 
@@ -1329,7 +1338,6 @@
     }
   });
 
-  // Hanya tab yang aktif di layar yang boleh auto-connect agar tidak berebut antar tab
   navigator.usb?.addEventListener('connect', async (ev) => {
     if (document.visibilityState === 'visible' && !device && ev.device?.vendorId === 0x2E8A) {
       await openTargetDevice(ev.device, true);
