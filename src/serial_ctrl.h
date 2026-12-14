@@ -216,8 +216,8 @@ private:
     if (strcmp(cmd, "RESET") == 0) {
       initDefaultPresets(g_sysCfg, g_presets);
       g_activeDap = g_presets[0].dap;
-      publishDapConfigToCore1(g_activeDap, g_shared.sampleRateHz.load(std::memory_order_acquire));
-      g_shared.dacOutputMode.store(g_sysCfg.dacOutputMode, std::memory_order_release);
+      publishDapConfigToCore1(g_activeDap, g_shared.sampleRateHz.load());
+      g_shared.dacOutputMode.store(g_sysCfg.dacOutputMode);
       saveAllToFlashNow();
       ui.wakeFromSleep();
       sendLine(io, isWeb, "OK: Semua preset direset ke default");
@@ -228,13 +228,13 @@ private:
     if (strcmp(cmd, "OUT") == 0 && nTok >= 2) {
       if (strcmp(tok[1], "PCM") == 0 || strcmp(tok[1], "I2S") == 0) {
         g_sysCfg.dacOutputMode = DAC_OUT_PCM_I2S;
-        g_shared.dacOutputMode.store(DAC_OUT_PCM_I2S, std::memory_order_release);
+        g_shared.dacOutputMode.store(DAC_OUT_PCM_I2S);
         markConfigDirty();
         ui.wakeFromSleep();
         sendLine(io, isWeb, "OK: Output = PCM I2S");
       } else if (strcmp(tok[1], "PWM") == 0) {
         g_sysCfg.dacOutputMode = DAC_OUT_PICO_PWM;
-        g_shared.dacOutputMode.store(DAC_OUT_PICO_PWM, std::memory_order_release);
+        g_shared.dacOutputMode.store(DAC_OUT_PICO_PWM);
         markConfigDirty();
         ui.wakeFromSleep();
         sendLine(io, isWeb, "OK: Output = PICO PWM");
@@ -243,7 +243,7 @@ private:
     }
     if (strcmp(cmd, "TEST") == 0 && nTok >= 2) {
       bool on = isOnStr(tok[1]);
-      g_shared.pcmTestTone.store(on, std::memory_order_release);
+      g_shared.pcmTestTone.store(on);
       ui.wakeFromSleep();
       sendLine(io, isWeb, on ? "OK: Tes Nada 1kHz = ON" : "OK: Tes Nada 1kHz = OFF");
       return;
@@ -449,7 +449,7 @@ private:
   void loadPresetSlot(uint8_t idx, DisplayUi& ui, Stream& io, bool isWeb) {
     g_sysCfg.activePresetIdx = idx;
     g_activeDap = g_presets[idx].dap;
-    publishDapConfigToCore1(g_activeDap, g_shared.sampleRateHz.load(std::memory_order_acquire));
+    publishDapConfigToCore1(g_activeDap, g_shared.sampleRateHz.load());
     markConfigDirty();
     ui.wakeFromSleep();
     char out[48];
@@ -461,7 +461,7 @@ private:
     if (g_sysCfg.activePresetIdx < 5) {
       g_presets[g_sysCfg.activePresetIdx].dap = g_activeDap;
     }
-    publishDapConfigToCore1(g_activeDap, g_shared.sampleRateHz.load(std::memory_order_acquire));
+    publishDapConfigToCore1(g_activeDap, g_shared.sampleRateHz.load());
     markConfigDirty();
     ui.wakeFromSleep();
   }
@@ -470,13 +470,13 @@ private:
     char json[192];
     snprintf(json, sizeof(json),
       "{\"t\":\"vu\",\"l\":%lu,\"r\":%lu,\"gr\":%lu,\"sr\":%lu,\"act\":%d,\"mute\":%d,\"test\":%d,\"dirty\":%d}",
-      (unsigned long)g_shared.vuLeftMilli.load(std::memory_order_relaxed),
-      (unsigned long)g_shared.vuRightMilli.load(std::memory_order_relaxed),
-      (unsigned long)g_shared.limiterGr01dB.load(std::memory_order_relaxed),
-      (unsigned long)g_shared.sampleRateHz.load(std::memory_order_relaxed),
-      g_shared.streamActive.load(std::memory_order_relaxed) ? 1 : 0,
-      g_shared.hostMuted.load(std::memory_order_relaxed) ? 1 : 0,
-      g_shared.pcmTestTone.load(std::memory_order_relaxed) ? 1 : 0,
+      (unsigned long)g_shared.vuLeftMilli.load(),
+      (unsigned long)g_shared.vuRightMilli.load(),
+      (unsigned long)g_shared.limiterGr01dB.load(),
+      (unsigned long)g_shared.sampleRateHz.load(),
+      g_shared.streamActive.load() ? 1 : 0,
+      g_shared.hostMuted.load() ? 1 : 0,
+      g_shared.pcmTestTone.load() ? 1 : 0,
       isConfigDirty() ? 1 : 0
     );
     sendLine(io, isWeb, json);
@@ -493,9 +493,9 @@ private:
       "\"cfEn\":%d,\"cf\":%u,\"ngtEn\":%d,\"ngt\":%u,"
       "\"limEn\":%d,\"limM\":%u,\"limTh\":%d,\"fadeEn\":%d,\"fadeMs\":%u}",
       (unsigned long)(rp2040.f_cpu() / 1000000UL),
-      (unsigned long)g_shared.sampleRateHz.load(std::memory_order_relaxed),
+      (unsigned long)g_shared.sampleRateHz.load(),
       (unsigned int)g_sysCfg.dacOutputMode,
-      g_shared.pcmTestTone.load(std::memory_order_relaxed) ? 1 : 0,
+      g_shared.pcmTestTone.load() ? 1 : 0,
       (unsigned int)g_sysCfg.activePresetIdx,
       isConfigDirty() ? 1 : 0,
       g_presets[0].name, g_presets[1].name, g_presets[2].name, g_presets[3].name, g_presets[4].name,
