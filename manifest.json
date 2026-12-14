@@ -1,26 +1,20 @@
 {
-  "id": "./index.html",
   "name": "KNIGHT DAC // RP2040",
-  "short_name": "KnightDAC",
-  "description": "Kontrol DSP & OLED Real-Time untuk KNIGHT-PCM 5102A AUDIO PICO via WebUSB",
+  "short_name": "KNIGHT DAC",
+  "description": "Kontroler WebUSB DSP & 10-Band IEM Equalizer untuk KNIGHT RP2040 PCM5102A DAC",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#000000",
   "theme_color": "#000000",
+  "categories": ["music", "utilities"],
   "icons": [
     {
-      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' fill='%23000'/%3E%3Crect x='12' y='12' width='168' height='168' fill='none' stroke='%23fff' stroke-width='8'/%3E%3Cpath d='M52 44h22v44l44-44h28L96 94l52 54h-28l-46-48v48H52z' fill='%23fff'/%3E%3C/svg%3E",
-      "sizes": "192x192 512x512",
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' fill='%23000000'/%3E%3Crect x='24' y='24' width='464' height='464' fill='none' stroke='%23ffffff' stroke-width='20'/%3E%3Crect x='96' y='220' width='36' height='152' fill='%23ffffff'/%3E%3Crect x='164' y='150' width='36' height='222' fill='%23ffffff'/%3E%3Crect x='238' y='110' width='36' height='262' fill='%23ffffff'/%3E%3Crect x='312' y='175' width='36' height='197' fill='%23ffffff'/%3E%3Crect x='380' y='240' width='36' height='132' fill='%23ffffff'/%3E%3C/svg%3E",
+      "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any"
-    },
-    {
-      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' fill='%23000'/%3E%3Crect x='34' y='34' width='124' height='124' fill='none' stroke='%23fff' stroke-width='6'/%3E%3Cpath d='M64 58h16v32l32-32h21L96 95l38 39h-21l-33-35v35H64z' fill='%23fff'/%3E%3C/svg%3E",
-      "sizes": "192x192 512x512",
-      "type": "image/svg+xml",
-      "purpose": "maskable"
+      "purpose": "any maskable"
     }
   ]
 }
