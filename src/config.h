@@ -2,6 +2,27 @@
 // src/config.h
 #pragma once
 #include <Arduino.h>
+
+// Bersihkan makro C11 <stdatomic.h> dari Pico SDK agar tidak membajak std::memory_order_* di C++
+#ifdef memory_order_relaxed
+#undef memory_order_relaxed
+#endif
+#ifdef memory_order_consume
+#undef memory_order_consume
+#endif
+#ifdef memory_order_acquire
+#undef memory_order_acquire
+#endif
+#ifdef memory_order_release
+#undef memory_order_release
+#endif
+#ifdef memory_order_acq_rel
+#undef memory_order_acq_rel
+#endif
+#ifdef memory_order_seq_cst
+#undef memory_order_seq_cst
+#endif
+
 #include <atomic>
 #include <stdint.h>
 #include <stdio.h>
