@@ -1,4 +1,3 @@
-```cpp
 // src/dsp_audio.h
 #pragma once
 #include <Arduino.h>
@@ -438,4 +437,3 @@ private:
     }
   }
 };
-```
