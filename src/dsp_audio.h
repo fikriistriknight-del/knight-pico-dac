@@ -1,3 +1,4 @@
+```cpp
 // src/dsp_audio.h
 #pragma once
 #include <Arduino.h>
@@ -5,10 +6,10 @@
 #include <stdint.h>
 #include "config.h"
 
-static constexpr int64_t DSP_FULL_SCALE_Q27  = (1LL << 27);
-static constexpr int32_t DSP_FULL_SCALE_I32  = (1L << 27);
-static constexpr int32_t BIQUAD_SHIFT        = 30;
-static constexpr int64_t BIQUAD_COEF_ONE     = (1LL << BIQUAD_SHIFT);
+static constexpr int64_t DSP_FULL_SCALE_Q27 = (1LL << 27);
+static constexpr int32_t DSP_FULL_SCALE_I32 = (1L << 27);
+static constexpr int32_t BIQUAD_SHIFT       = 30;
+static constexpr int64_t BIQUAD_COEF_ONE    = (1LL << BIQUAD_SHIFT);
 
 // 10-Band ISO Standard IEM Frequencies (31 Hz - 16 kHz)
 static constexpr float EQ_FREQS[EQ_BAND_COUNT] = {
@@ -44,8 +45,8 @@ static inline int32_t db01ToQ16(int16_t db01) {
   return (int32_t)q;
 }
 
-static inline BiquadCoefsQ40 calcPeakingCoefs(double freqHz, double sampleRate, double qFactor, double gainDb) {
-  BiquadCoefsQ40 c{};
+static inline BiquadCoefsQ30 calcPeakingCoefs(double freqHz, double sampleRate, double qFactor, double gainDb) {
+  BiquadCoefsQ30 c{};
   if (fabs(gainDb) < 0.05) {
     c.b0 = BIQUAD_COEF_ONE;
     c.b1 = c.b2 = c.a1 = c.a2 = 0;
@@ -76,8 +77,8 @@ static inline BiquadCoefsQ40 calcPeakingCoefs(double freqHz, double sampleRate, 
   return c;
 }
 
-static inline BiquadCoefsQ40 calcLowPassCoefs(double freqHz, double sampleRate, double qFactor) {
-  BiquadCoefsQ40 c{};
+static inline BiquadCoefsQ30 calcLowPassCoefs(double freqHz, double sampleRate, double qFactor) {
+  BiquadCoefsQ30 c{};
   double w0    = 2.0 * M_PI * freqHz / sampleRate;
   double sn    = sin(w0);
   double cs    = cos(w0);
@@ -118,11 +119,12 @@ inline void publishDapConfigToCore1(const DapConfig& cfg, uint32_t sr = 0) {
     prep.eqCoefs[i] = calcPeakingCoefs((double)EQ_FREQS[i], (double)sr, 1.414, gDb);
   }
 
+  // Crossfeed IEM 700 Hz dengan kompensasi unity-gain agar vokal/bass tengah tidak melonjak volumenya
   prep.cfLpCoefs = calcLowPassCoefs(700.0, (double)sr, 0.707);
   if (cfg.crossfeedEnabled) {
-    int32_t mix = ((int32_t)cfg.crossfeedLevelPct * 29491) / 100;
+    int32_t mix = ((int32_t)cfg.crossfeedLevelPct * 29491) / 100; // Maks 45% (0.45 * 65536)
     prep.crossfeedMixQ16    = mix;
-    prep.crossfeedDirectQ16 = 65536 - (mix / 2);
+    prep.crossfeedDirectQ16 = 65536 - mix;
   } else {
     prep.crossfeedMixQ16    = 0;
     prep.crossfeedDirectQ16 = 65536;
@@ -144,13 +146,9 @@ inline void publishDapConfigToCore1(const DapConfig& cfg, uint32_t sr = 0) {
 
   prep.limThreshQ27 = (int32_t)(((int64_t)DSP_FULL_SCALE_Q27 * db01ToQ16(cfg.limiterThresh01dB)) >> 16);
   if (prep.limThreshQ27 < 1024) prep.limThreshQ27 = 1024;
-  double atkSamples = ((double)cfg.limiterAttackMs * (double)sr) / 1000.0;
   double relSamples = ((double)cfg.limiterReleaseMs * (double)sr) / 1000.0;
-  if (atkSamples < 1.0) atkSamples = 1.0;
   if (relSamples < 1.0) relSamples = 1.0;
-  prep.limAttackCoefQ16  = (uint32_t)(65536.0 * (1.0 - exp(-1.0 / atkSamples)));
   prep.limReleaseCoefQ16 = (uint32_t)(65536.0 * (1.0 - exp(-1.0 / relSamples)));
-  if (prep.limAttackCoefQ16 < 1) prep.limAttackCoefQ16 = 1;
   if (prep.limReleaseCoefQ16 < 1) prep.limReleaseCoefQ16 = 1;
 
   prep.nightAtkQ16 = (uint32_t)(65536.0 * (1.0 - exp(-1.0 / (0.005 * (double)sr))));
@@ -169,10 +167,10 @@ inline void publishDapConfigToCore1(const DapConfig& cfg, uint32_t sr = 0) {
   g_shared.cfgSeq.store(base + 2U, std::memory_order_release);
 }
 
-// Transposed Direct Form II dengan akumulator int64_t murni (kompatibel ARM 32-bit RP2040):
-// Guard shift 4-bit mencegah overflow 64-bit sekaligus menjaga presisi tinggi di 31 Hz & 62 Hz @ 96 kHz
+// Transposed Direct Form II dengan akumulator int64_t Q30 penuh tanpa pemotongan bit state:
+// Memberikan +24 dB ekstra resolusi pada sub-bass 31 Hz & 62 Hz di 96 kHz
 struct BiquadFilter {
-  BiquadCoefsQ40 c{ BIQUAD_COEF_ONE, 0, 0, 0, 0, false };
+  BiquadCoefsQ30 c{ BIQUAD_COEF_ONE, 0, 0, 0, 0, false };
   int64_t z1[2] = {0, 0};
   int64_t z2[2] = {0, 0};
 
@@ -184,17 +182,14 @@ struct BiquadFilter {
   inline int32_t __not_in_flash_func(process)(int32_t x, uint8_t ch) {
     if (!c.active) return x;
 
-    constexpr int32_t STATE_GUARD_SHIFT = 4;
-    constexpr int32_t OUT_SHIFT         = BIQUAD_SHIFT - STATE_GUARD_SHIFT;
+    int64_t acc = ((int64_t)c.b0 * (int64_t)x) + z1[ch];
+    int32_t y   = clamp64ToDsp(acc >> BIQUAD_SHIFT);
 
-    int64_t acc = (((int64_t)c.b0 * (int64_t)x) >> STATE_GUARD_SHIFT) + z1[ch];
-    int32_t y   = clamp64ToDsp(acc >> OUT_SHIFT);
-
-    int64_t nz1 = (((int64_t)c.b1 * (int64_t)x) >> STATE_GUARD_SHIFT)
-                - (((int64_t)c.a1 * (int64_t)y) >> STATE_GUARD_SHIFT)
+    int64_t nz1 = ((int64_t)c.b1 * (int64_t)x)
+                - ((int64_t)c.a1 * (int64_t)y)
                 + z2[ch];
-    int64_t nz2 = (((int64_t)c.b2 * (int64_t)x) >> STATE_GUARD_SHIFT)
-                - (((int64_t)c.a2 * (int64_t)y) >> STATE_GUARD_SHIFT);
+    int64_t nz2 = ((int64_t)c.b2 * (int64_t)x)
+                - ((int64_t)c.a2 * (int64_t)y);
 
     z1[ch] = nz1;
     z2[ch] = nz2;
@@ -203,7 +198,7 @@ struct BiquadFilter {
     if (x == 0 && y == 0) {
       int64_t az1 = (z1[ch] < 0) ? -z1[ch] : z1[ch];
       int64_t az2 = (z2[ch] < 0) ? -z2[ch] : z2[ch];
-      if (az1 < (1LL << 28) && az2 < (1LL << 28)) {
+      if (az1 < (1LL << 32) && az2 < (1LL << 32)) {
         z1[ch] = 0;
         z2[ch] = 0;
       }
@@ -443,3 +438,4 @@ private:
     }
   }
 };
+```
