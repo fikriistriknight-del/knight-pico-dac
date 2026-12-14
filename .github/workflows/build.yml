@@ -1,29 +1,76 @@
-name: Build Pico UF2
+name: Build KNIGHT DAC Firmware (RP2040)
 
 on:
   push:
-    branches: [ main, master ]
+    branches:
+      - main
+      - master
+    paths-ignore:
+      - '**.md'
+      - 'index.html'
+      - 'sw.js'
+      - 'manifest.json'
+  pull_request:
+    branches:
+      - main
+      - master
   workflow_dispatch:
 
 jobs:
-  build:
+  build-firmware:
+    name: Compile RP2040 UF2
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          submodules: recursive
 
-      - name: Install PlatformIO & Compile UF2
+      - name: Install ARM Toolchain & Build Tools
         run: |
-          pip install -U platformio
-          pio run
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake \
+            ninja-build \
+            gcc-arm-none-eabi \
+            libnewlib-arm-none-eabi \
+            libstdc++-arm-none-eabi-newlib \
+            build-essential \
+            python3 \
+            git \
+            ca-certificates
 
-      - name: Upload Firmware UF2 Artifact
+      - name: Setup Pico SDK & TinyUSB
+        run: |
+          if [ ! -d "$GITHUB_WORKSPACE/pico-sdk" ]; then
+            git clone --depth 1 --branch 1.5.1 https://github.com/raspberrypi/pico-sdk.git "$GITHUB_WORKSPACE/pico-sdk"
+            cd "$GITHUB_WORKSPACE/pico-sdk"
+            git submodule update --init --depth 1 lib/tinyusb
+          fi
+
+      - name: Configure & Build Firmware (.uf2)
+        env:
+          PICO_SDK_PATH: ${{ github.workspace }}/pico-sdk
+        run: |
+          mkdir -p build
+          cd build
+          cmake -G Ninja -DPICO_BOARD=pico ..
+          ninja -j$(nproc)
+
+      - name: Verify UF2 Output
+        run: |
+          mkdir -p release_uf2
+          find build -maxdepth 2 -name "*.uf2" -exec cp -v {} release_uf2/ \;
+          if [ -z "$(ls -A release_uf2)" ]; then
+            echo "ERROR: File .uf2 tidak ditemukan di folder build!"
+            exit 1
+          fi
+          ls -lh release_uf2/
+
+      - name: Upload UF2 Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: KnightDAC-Firmware-UF2
-          path: .pio/build/pico/firmware.uf2
+          name: knight-pico-dac-uf2
+          path: release_uf2/*.uf2
+          retention-days: 30
