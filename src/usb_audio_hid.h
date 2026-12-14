@@ -1,3 +1,4 @@
+```cpp
 // src/usb_audio_hid.h
 #pragma once
 #include <Arduino.h>
@@ -6,7 +7,8 @@
 #include <math.h>
 #include "config.h"
 
-#define AUDIO_RING_FRAMES 2048
+// Kapasitas 4096 frame (~42.7 ms pada 96 kHz, ~85.3 ms pada 48 kHz) di SRAM RP2040
+#define AUDIO_RING_FRAMES 4096
 #define AUDIO_RING_MASK   (AUDIO_RING_FRAMES - 1)
 
 struct StereoSample24 {
@@ -14,58 +16,77 @@ struct StereoSample24 {
   int32_t r;
 };
 
+// Lock-Free Single-Producer (Core 0) / Single-Consumer (Core 1) Ring Buffer
+// Menggunakan flushTargetIdx agar perintah clear() hanya membuang sampel lama
+// tanpa menghapus paket awal dari lagu atau sample rate baru yang masuk setelahnya.
 struct AudioRingBuffer {
   StereoSample24 buf[AUDIO_RING_FRAMES];
   std::atomic<uint32_t> writeIdx{0};
   std::atomic<uint32_t> readIdx{0};
-  std::atomic<bool>     flushReq{false};
+  std::atomic<uint32_t> flushTargetIdx{0};
+  std::atomic<bool>     flushPending{false};
 
   inline uint32_t __not_in_flash_func(available)() const {
-    if (flushReq.load(std::memory_order_acquire)) {
-      return 0;
+    uint32_t w = writeIdx.load();
+    uint32_t r = readIdx.load();
+    if (flushPending.load()) {
+      uint32_t target = flushTargetIdx.load();
+      if ((int32_t)(target - r) > 0) {
+        r = target;
+      }
     }
-    uint32_t w = writeIdx.load(std::memory_order_acquire);
-    uint32_t r = readIdx.load(std::memory_order_relaxed);
     return (w - r);
   }
 
   inline void __not_in_flash_func(clear)() {
-    uint32_t w = writeIdx.load(std::memory_order_acquire);
-    uint32_t r = readIdx.load(std::memory_order_relaxed);
+    uint32_t w = writeIdx.load();
+    uint32_t r = readIdx.load();
     if (w != r) {
-      flushReq.store(true, std::memory_order_release);
+      flushTargetIdx.store(w);
+      flushPending.store(true);
     }
   }
 
   inline uint32_t __not_in_flash_func(freeSpace)() const {
-    return AUDIO_RING_FRAMES - available() - 1;
+    uint32_t avail = available();
+    if (avail >= (AUDIO_RING_FRAMES - 1)) return 0;
+    return (AUDIO_RING_FRAMES - 1) - avail;
   }
 
   inline bool __not_in_flash_func(push)(int32_t l, int32_t r) {
-    uint32_t w = writeIdx.load(std::memory_order_relaxed);
-    uint32_t rIdx = readIdx.load(std::memory_order_acquire);
+    uint32_t w    = writeIdx.load();
+    uint32_t rIdx = readIdx.load();
+    if (flushPending.load()) {
+      uint32_t target = flushTargetIdx.load();
+      if ((int32_t)(target - rIdx) > 0) {
+        rIdx = target;
+      }
+    }
     if ((w - rIdx) >= (AUDIO_RING_FRAMES - 1)) {
       return false;
     }
     buf[w & AUDIO_RING_MASK].l = l;
     buf[w & AUDIO_RING_MASK].r = r;
-    writeIdx.store(w + 1, std::memory_order_release);
+    writeIdx.store(w + 1);
     return true;
   }
 
   inline bool __not_in_flash_func(pop)(StereoSample24& out) {
-    if (flushReq.load(std::memory_order_acquire)) {
-      flushReq.store(false, std::memory_order_relaxed);
-      readIdx.store(writeIdx.load(std::memory_order_acquire), std::memory_order_release);
-      return false;
+    uint32_t r = readIdx.load();
+    if (flushPending.load()) {
+      uint32_t target = flushTargetIdx.load();
+      if ((int32_t)(target - r) > 0) {
+        r = target;
+        readIdx.store(r);
+      }
+      flushPending.store(false);
     }
-    uint32_t r = readIdx.load(std::memory_order_relaxed);
-    uint32_t w = writeIdx.load(std::memory_order_acquire);
+    uint32_t w = writeIdx.load();
     if (r == w) {
       return false;
     }
     out = buf[r & AUDIO_RING_MASK];
-    readIdx.store(r + 1, std::memory_order_release);
+    readIdx.store(r + 1);
     return true;
   }
 };
@@ -297,32 +318,38 @@ static inline void uac2UpdateGainAndOverlay() {
     }
   }
 
-  g_shared.hostVol01dB.store(vol01dB, std::memory_order_release);
-  g_shared.hostVolPct.store((uint8_t)pct, std::memory_order_release);
-  g_shared.volEventSeq.fetch_add(1U, std::memory_order_release);
+  g_shared.hostVol01dB.store(vol01dB);
+  g_shared.hostVolPct.store((uint8_t)pct);
+  g_shared.volEventSeq.fetch_add(1U);
 }
 
 static uint8_t s_rxScratch[CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX];
 
 // Hanya dipanggil dari konteks Task Core 0 (tidak pernah di ISR)
-// Selalu menyedot FIFO TinyUSB agar endpoint USB tidak pernah macet/stall
+// Menguras FIFO TinyUSB hingga 64 paket per siklus agar aliran 96 kHz tetap lancar
 inline void uac2DrainRxTask() {
   uint16_t avail;
-  uint8_t guard = 24;
+  uint8_t guard = 64;
   while (guard-- && (avail = tud_audio_available()) >= 6) {
+    uint32_t space = g_audioRing.freeSpace();
+    if (space < 16U) break;
+
     uint16_t want = avail;
     if (want > sizeof(s_rxScratch)) want = sizeof(s_rxScratch);
-    want = (uint16_t)((want / 6) * 6);
+    uint32_t maxBytesBySpace = space * 6U;
+    if ((uint32_t)want > maxBytesBySpace) want = (uint16_t)maxBytesBySpace;
+    want = (uint16_t)((want / 6U) * 6U);
     if (want == 0) break;
 
     uint16_t rd = tud_audio_read(s_rxScratch, want);
-    uint16_t frames = rd / 6;
+    if (rd < 6) break;
+    uint16_t frames = rd / 6U;
     const uint32_t gain = s_gainQ16;
     for (uint16_t i = 0; i < frames; i++) {
-      const uint8_t* p = &s_rxScratch[i * 6];
+      const uint8_t* p = &s_rxScratch[i * 6U];
       int32_t l = unpackS24LE(p);
       int32_t r = unpackS24LE(p + 3);
-      if (gain != 65536) {
+      if (gain != 65536U) {
         l = (int32_t)(((int64_t)l * gain) >> 16);
         r = (int32_t)(((int64_t)r * gain) >> 16);
       }
@@ -346,23 +373,24 @@ bool tud_audio_set_itf_cb(uint8_t rhport, tusb_control_request_t const* p_reques
   uint8_t alt = tu_u16_low(tu_le16toh(p_request->wValue));
   if (alt != 0) {
     g_audioRing.clear();
-    g_shared.streamActive.store(true, std::memory_order_release);
+    g_shared.streamActive.store(true);
   } else {
-    g_shared.streamActive.store(false, std::memory_order_release);
+    g_shared.streamActive.store(false);
+    g_audioRing.clear();
   }
   return true;
 }
 
 bool tud_audio_set_itf_close_EP_cb(uint8_t rhport, tusb_control_request_t const* p_request) {
   (void)rhport; (void)p_request;
-  g_shared.streamActive.store(false, std::memory_order_release);
+  g_shared.streamActive.store(false);
   return true;
 }
 
 static bool uac2ClockGet(uint8_t rhport, knight_audio_ctrl_req_t const* req) {
   if (req->bControlSelector == AUDIO_CS_CTRL_SAM_FREQ) {
     if (req->bRequest == AUDIO_CS_REQ_CUR) {
-      audio_control_cur_4_t cur = { (int32_t)tu_htole32(g_shared.sampleRateHz.load(std::memory_order_acquire)) };
+      audio_control_cur_4_t cur = { (int32_t)tu_htole32(g_shared.sampleRateHz.load()) };
       return tud_audio_buffer_and_schedule_control_xfer(rhport, (tusb_control_request_t const*)req, &cur, sizeof(cur));
     } else if (req->bRequest == AUDIO_CS_REQ_RANGE) {
       audio_control_range_4_n_t(UAC2_N_RATES) range;
@@ -389,8 +417,8 @@ static bool uac2ClockSet(knight_audio_ctrl_req_t const* req, uint8_t const* buf)
   uint32_t sr = (uint32_t)tu_le32toh((uint32_t)((audio_control_cur_4_t const*)buf)->bCur);
   for (uint8_t i = 0; i < UAC2_N_RATES; i++) {
     if (sr == UAC2_RATES[i]) {
-      g_shared.sampleRateHz.store(sr, std::memory_order_release);
-      g_shared.recalcDspReq.store(true, std::memory_order_release);
+      g_shared.sampleRateHz.store(sr);
+      g_shared.recalcDspReq.store(true);
       g_audioRing.clear();
       return true;
     }
@@ -434,7 +462,7 @@ static bool uac2FuSet(knight_audio_ctrl_req_t const* req, uint8_t const* buf) {
     } else {
       s_mute[0] = (s_mute[1] && s_mute[2]) ? 1 : 0;
     }
-    g_shared.hostMuted.store(s_mute[0] != 0, std::memory_order_release);
+    g_shared.hostMuted.store(s_mute[0] != 0);
     uac2UpdateGainAndOverlay();
     return true;
   }
@@ -469,3 +497,4 @@ bool tud_audio_set_req_entity_cb(uint8_t rhport, tusb_control_request_t const* p
 }
 
 } // extern "C"
+```
