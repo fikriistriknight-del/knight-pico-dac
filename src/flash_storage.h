@@ -70,9 +70,9 @@ inline void saveAllToFlashNow() {
   }
 
   // Simpan manual saat streaming tetap dilindungi soft-mute singkat agar bebas bunyi pop
-  bool isStreaming = g_shared.streamActive.load(std::memory_order_acquire);
+  bool isStreaming = g_shared.streamActive.load();
   if (isStreaming) {
-    g_shared.flashSyncMute.store(true, std::memory_order_release);
+    g_shared.flashSyncMute.store(true);
     delay(12);
   }
 
@@ -80,7 +80,7 @@ inline void saveAllToFlashNow() {
   EEPROM.commit();
 
   if (isStreaming) {
-    g_shared.flashSyncMute.store(false, std::memory_order_release);
+    g_shared.flashSyncMute.store(false);
   }
   clearConfigDirty();
 }
@@ -96,7 +96,7 @@ inline void syncAutoSaveSlot(uint8_t idx) {
   // Setel timestamp mundur melampaui FLASH_SAVE_DELAY agar langsung disimpan begitu musik berhenti
   s_lastKnobChangeMs = millis() - FLASH_SAVE_DELAY;
 
-  if (!g_shared.streamActive.load(std::memory_order_acquire)) {
+  if (!g_shared.streamActive.load()) {
     saveAllToFlashNow();
   }
 }
@@ -106,7 +106,7 @@ inline void deletePresetSlotNow(uint8_t idx) {
   initSingleDefaultPreset(idx, g_presets[idx]);
   if (idx == g_sysCfg.activePresetIdx) {
     g_activeDap = g_presets[idx].dap;
-    publishDapConfigToCore1(g_activeDap, g_shared.sampleRateHz.load(std::memory_order_acquire));
+    publishDapConfigToCore1(g_activeDap, g_shared.sampleRateHz.load());
   }
   saveAllToFlashNow();
 }
@@ -134,7 +134,7 @@ inline void loadAllFromFlash() {
     saveAllToFlashNow();
   }
 
-  publishDapConfigToCore1(g_activeDap, g_shared.sampleRateHz.load(std::memory_order_acquire));
+  publishDapConfigToCore1(g_activeDap, g_shared.sampleRateHz.load());
 }
 
 inline void processFlashAutoSave() {
@@ -143,7 +143,7 @@ inline void processFlashAutoSave() {
 
   // Jangan pernah melakukan penghapusan/penulisan Flash saat USB Audio sedang aktif
   // agar eksekusi XIP Flash tidak menyebabkan putus-putus pada aliran 96 kHz
-  if (g_shared.streamActive.load(std::memory_order_acquire)) {
+  if (g_shared.streamActive.load()) {
     return;
   }
 
