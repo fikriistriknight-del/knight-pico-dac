@@ -1,3 +1,4 @@
+```cpp
 // src/config.h
 #pragma once
 #include <Arduino.h>
@@ -17,6 +18,9 @@
 #define PIN_I2S_DIN        9
 #define PIN_I2S_BCK        10
 #define PIN_I2S_LRCK       11
+
+// Output Audio PWM Bawaan Pico (GP18 = L, GP19 = R)
+#define PIN_PWM_AUDIO      18
 
 // I2C0 OLED SSD1306 (128x64)
 #define PIN_OLED_SDA       4
@@ -114,7 +118,7 @@ struct DapConfig {
   bool     limiterEnabled;
   uint8_t  limiterMode;               // LimiterMode: 0=OFF, 1=SOFT, 2=HARD
   int16_t  limiterThresh01dB;         // -240..0 (-24.0..0.0 dB)
-  uint16_t limiterAttackMs;           // 1..50 ms
+  uint16_t limiterAttackMs;           // 1..50 ms (dipertahankan untuk kompatibilitas layout Flash)
   uint16_t limiterReleaseMs;          // 10..500 ms
 
   bool     crossfeedEnabled;
@@ -135,8 +139,8 @@ struct DapConfig {
   uint16_t softFadeMs;                // 10..200 ms
 };
 
-// Koefisien Biquad Q30 64-bit (diproses dengan akumulator 128-bit bebas osilasi sub-bass)
-struct BiquadCoefsQ40 {
+// Koefisien Biquad Q30 64-bit (diproses langsung di Q30 tanpa truncating guard-shift)
+struct BiquadCoefsQ30 {
   int64_t b0;
   int64_t b1;
   int64_t b2;
@@ -145,11 +149,13 @@ struct BiquadCoefsQ40 {
   bool    active;
 };
 
+using BiquadCoefsQ40 = BiquadCoefsQ30;
+
 struct DspPreparedParams {
   uint32_t       sampleRate;
   DapConfig      cfg;
-  BiquadCoefsQ40 eqCoefs[EQ_BAND_COUNT];
-  BiquadCoefsQ40 cfLpCoefs;
+  BiquadCoefsQ30 eqCoefs[EQ_BAND_COUNT];
+  BiquadCoefsQ30 cfLpCoefs;
 
   int32_t        preampQ16;
   int32_t        balLeftQ16;
@@ -158,7 +164,6 @@ struct DspPreparedParams {
   int32_t        crossfeedDirectQ16;
 
   int32_t        limThreshQ27;
-  uint32_t       limAttackCoefQ16;
   uint32_t       limReleaseCoefQ16;
 
   uint32_t       nightAtkQ16;
@@ -309,3 +314,4 @@ inline void initDefaultPresets(SystemConfig& sys, PresetSlot presets[5]) {
     initSingleDefaultPreset(i, presets[i]);
   }
 }
+```
